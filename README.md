@@ -57,14 +57,6 @@ Supporting files (not numbered steps):
 - [`get_taxIDs.py`](process_executables/get_taxIDs.py): one-off NCBI Entrez query used to create `ncbi_taxids.txt`.
 - [`curto_core_genes_analysis.R`](curto_core_genes_analysis.R): reads step 4's `final_summary_table.txt`, selects genes passing a uniqueness threshold (`DBgenes.txt`), and plots prevalence/uniqueness.
 
-### Known gaps / things to verify before re-running end-to-end
-
-- **Gene-list selection isn't wired through**: `curto_core_genes_analysis.R`
-  writes a filtered `DBgenes.txt`, but steps 4 and 5 iterate over *all* `.hmm`
-  profiles rather than reading it. Decide whether all profiled genes or only
-  the curated subset should end up in the database.
-- Step 3 is named for `hmmscan` but actually calls `hmmsearch`.
-
 ## Legacy scripts
 
 [`process_executables/legacy/`](process_executables/legacy) holds scripts that are no longer part of the pipeline:
@@ -95,15 +87,12 @@ Supporting files (not numbered steps):
 
 ```
 .
-├── process_executables/    # numbered pipeline scripts (+ legacy/)
-├── og_refseq_genomes/      # reference genome downloads (gitignored, large)
-├── *.txt / *.xlsx          # metadata/mapping tables used by the pipeline
-├── final_summary_table.txt # per-gene prevalence/uniqueness summary (step 4 output)
-├── gene_prevalence.png,
-│   gene_uniqueness.png     # plots produced by curto_core_genes_analysis.R
+├── process_executables/      # numbered pipeline scripts (+ legacy/)
+├── curto_refdb_v1.tar.gz     # ready-to-use prebuilt database
+├── *MD*.txt / *.txt          # pipeline mapping and reference metadata
 └── curto_core_genes_analysis.R
 ```
 
-Large/generated artifacts (raw reference genomes, compiled FASTA/BLAST inputs,
-intermediate pipeline directories, SLURM logs) are excluded via `.gitignore`
-since they are reproducible outputs rather than source files.
+Generated figures, summary reports, raw reference genomes, compiled FASTA/BLAST
+inputs, intermediate pipeline directories, and SLURM logs are excluded via
+`.gitignore` because they are outputs rather than required pipeline inputs.
