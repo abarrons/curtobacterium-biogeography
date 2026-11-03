@@ -4,6 +4,13 @@ Pipeline to build a custom, taxonomically-labeled **nucleotide BLAST database of
 bacterial core-gene marker sequences**, intended for use as a reference database
 to classify metagenomic reads (e.g. via BLAST against the resulting database).
 
+## Ready-to-use database
+
+A prebuilt database is available in [`curto_refdb_v1.tar.gz`](curto_refdb_v1.tar.gz).
+Extract it to get the BLAST database files under `referenceDB/`; use
+`referenceDB/total_coregenes` as the database path (for example, with
+`blastn -db referenceDB/total_coregenes`).
+
 > **Note:** This repository documents a research pipeline originally built for
 > execution on a SLURM HPC cluster (UCI HPC3, account `JMARTINY_LAB`). Scripts
 > contain hardcoded absolute paths (e.g. `/dfs5/bio/abarrons/...`) that will
