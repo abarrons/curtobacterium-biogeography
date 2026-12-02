@@ -47,6 +47,7 @@ subclade_colros <- readRDS(here::here("results/rds/subclade_colros.rds"))
 subclds <- names(subclade_colros)
 color_mapping_vector <- readRDS(here::here("results/rds/color_mapping_vector.rds"))
 litter_md <- readRDS(here::here("results/rds/litter_md.rds"))
+litter_chem_comp_barplot <- readRDS(here::here("results/rds/litter_chem_comp_barplot.rds"))
 ```
 
 ### Total count and relative abundance plots
@@ -271,7 +272,9 @@ plots_rf_ra <- generate_plots(
   cv_r2          = curto_ra_res$CV_r2,
   curto_ra_res$pval_cv,
   sig_vars       = curto_ra_res$sig_vars_rfp,
-  response_label = "Relative abundance")
+  response_label = "Relative abundance",
+  obs_df         = count_summary,
+  response_var   = "Abundance")
 plots_rf_ra
 
 curto_RA_PDP_plot <- ggarrange(plots_rf_ra$pdp_plot_rf, plots_rf_ra$imp_plot_pdp_rf,
@@ -309,7 +312,9 @@ plots_glm_ra <- generate_plots(
   cv_r2          = curto_ra_glm_res$CV_r2,
   curto_ra_glm_res$pval_cv,
   sig_vars       = curto_ra_glm_res$sig_vars_rfp,
-  response_label = "Relative abundance")
+  response_label = "Relative abundance",
+  obs_df         = count_summary,
+  response_var   = "Abundance")
 
 curto_RA_GLM_plot <- ggarrange(plots_glm_ra$pdp_plot_rf, plots_glm_ra$imp_plot_pdp_rf,
                                 labels = "AUTO", ncol = 2, common.legend = F,

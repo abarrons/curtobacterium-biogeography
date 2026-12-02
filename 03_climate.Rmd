@@ -69,18 +69,18 @@ reserve_key_cols <- setNames(ecosystem_colors[sites_sf$Ecosystem], sites_sf$rese
 
 site_map <- ggplot() +
   geom_sf(data = california, fill = "grey97", colour = "grey55", linewidth = 0.3) +
-  geom_sf(data = sites_sf, aes(colour = Ecosystem), size = 2, alpha = 0.9) +
+  geom_sf(data = sites_sf, aes(colour = Ecosystem), size = 3, alpha = 0.9) +
   scale_colour_manual(values = ecosystem_colors, name = "Ecosystem") +
   # short codes on the map
   geom_text_repel(data = sites_sf, aes(geometry = geometry, label = CodeName),
-                  stat = "sf_coordinates", size = 2.6, fontface = "bold",
+                  stat = "sf_coordinates", size = 3.6, fontface = "bold",
                   max.overlaps = Inf, min.segment.length = 0,
                   segment.size = 0.2, box.padding = 0.3) +
   coord_sf(expand = FALSE) +
   labs(x = NULL, y = NULL) +
   theme_minimal(base_size = 11) +
   theme(panel.grid = element_line(colour = "grey92"),
-        legend.text = element_text(size = 9),
+        legend.text = element_text(size = 11),
         legend.key.size = unit(0.35, "cm"),
         legend.position = "inside",
         legend.position.inside = c(0.85, 0.8))
@@ -170,7 +170,7 @@ pca_plot <- ggplot(pcadf, aes(PC1, PC2)) +
   scale_color_manual(values = ecosystem_colors, name = "Ecosystem") +
   geom_segment(data = PCAloads,
                aes(x = 0, xend = PC1 * 10, y = 0, yend = PC2 * 10),
-               colour = "grey", inherit.aes = FALSE) +
+               colour = "grey30", inherit.aes = FALSE) +
   ggrepel::geom_text_repel(data = PCAloads,
                             aes(x = PC1 * 10.7, y = PC2 * 10.7,
                                 label = gsub("_", " ", Variables)),
@@ -211,6 +211,139 @@ ggsave(here::here("plots/PCAs/clim_pca_ecosystem.png"),
        width = 300, height = 150, units = "mm", dpi = 300, bg = "white")
 ```
 
+###### Climate profiles and temperature probability distributions
+
+PC1 separates thermally variable sites (high `T_Seas`, `T_Range`, `T_Diurn`) from stable ones (high `T_Iso`, `T_MinColdMo`); PC2 separates warm sites (high `MAT`, `T_WarmQ`, `T_DryQ`) from cold ones. Each plot is assigned to a quadrant split at the PCA centre (0), giving four climate profiles. Within each profile, an hourly temperature distribution is reconstructed from the PRISM monthly normals by assuming a sinusoidal diurnal cycle between `tmin` and `tmax` (minimum at 02:00, maximum at 14:00) for every month, pooled across all plots in the profile; each plot contributes equally (12 months × 24 h).
+
+```{r climate-profiles, message=FALSE, warning=FALSE, results='hold', echo=FALSE, fig.width=12, fig.height=5}
+plot_clim <- metadata |> distinct(reserve_litter, .keep_all = TRUE)
+
+# Project every plot (incl. G/DV plots with identical climate, dropped by distinct() in the PCA)
+clim_scores <- predict(pca, plot_clim[, bioclim_labels])[, c("PC1", "PC2")]
+# prcomp signs are arbitrary: orient PC1 so + = variable (T_Seas) and PC2 so + = warm (MAT)
+clim_scores[, "PC1"] <- clim_scores[, "PC1"] * sign(pca$rotation["T_Seas", "PC1"])
+clim_scores[, "PC2"] <- clim_scores[, "PC2"] * sign(pca$rotation["MAT", "PC2"])
+
+profile_levels <- c("Cold stable", "Cold variable", "Warm stable", "Warm variable")
+profile_colors <- setNames(c("#2166AC", "#67A9CF", "#EF8A62", "#B2182B"), profile_levels)
+
+climate_profiles <- plot_clim |>
+  dplyr::select(reserve_litter, Reserve, reserve_code, Ecosystem, Litter_type) |>
+  dplyr::mutate(PC1 = clim_scores[, "PC1"],
+                PC2 = clim_scores[, "PC2"],
+                profile = factor(paste(if_else(PC2 > 0, "Warm", "Cold"),
+                                       if_else(PC1 > 0, "variable", "stable")),
+                                 levels = profile_levels))
+dplyr::count(climate_profiles, profile)
+
+hourly_temp <- prism_data |>
+  dplyr::filter(Date %in% month.name) |>
+  dplyr::select(reserve_litter = Name, month = Date,
+                tmin = tmin..degrees.C., tmax = tmax..degrees.C.) |>
+  dplyr::mutate(reserve_litter = as.character(reserve_litter)) |>
+  inner_join(climate_profiles |> dplyr::select(reserve_litter, profile), by = "reserve_litter") |>
+  dplyr::mutate(month_num = match(month, month.name)) |>
+  cross_join(tibble(hour = 0:23)) |>
+  dplyr::mutate(temp = (tmax + tmin) / 2 + (tmax - tmin) / 2 * cos(2 * pi * (hour - 14) / 24))
+
+# Warm-season windows per plot, defined as in dismo::biovars:
+# BIO5 = tmax of the warmest month; BIO10 = mean temp of the warmest 3-month (wrapping) quarter
+warm_periods <- hourly_temp |>
+  distinct(reserve_litter, month_num, tmin, tmax) |>
+  arrange(reserve_litter, month_num) |>
+  group_by(reserve_litter) |>
+  dplyr::summarise(
+    bio5_month = month_num[which.max(tmax)],
+    bio10_start = which.max(sapply(1:12, \(i) mean(((tmin + tmax) / 2)[(i - 1 + 0:2) %% 12 + 1]))),
+    .groups = "drop")
+
+period_levels <- c("Annual (MAT)", "Warmest quarter (BIO10)", "Warmest month (BIO5)")
+hourly_temp_periods <- hourly_temp |>
+  left_join(warm_periods, by = "reserve_litter") |>
+  dplyr::mutate(`Annual (MAT)` = TRUE,
+                `Warmest quarter (BIO10)` = (month_num - bio10_start) %% 12 < 3,
+                `Warmest month (BIO5)` = month_num == bio5_month) |>
+  pivot_longer(all_of(period_levels), names_to = "period", values_to = "in_period") |>
+  dplyr::filter(in_period) |>
+  dplyr::mutate(period = factor(period, levels = period_levels))
+
+# Kernel density per profile x period on a shared grid (each curve integrates to 1)
+temp_grid <- range(hourly_temp$temp) + c(-5, 5)
+temp_density <- hourly_temp_periods |>
+  group_by(period, profile) |>
+  group_modify(\(df, key) {
+    d <- density(df$temp, from = temp_grid[1], to = temp_grid[2], n = 512)
+    tibble(temp = d$x, density = d$y)
+  }) |>
+  ungroup()
+
+# Same, pooled over all plots (each plot contributes equally)
+temp_density_all <- hourly_temp_periods |>
+  group_by(period) |>
+  group_modify(\(df, key) {
+    d <- density(df$temp, from = temp_grid[1], to = temp_grid[2], n = 512)
+    tibble(temp = d$x, density = d$y, n_plots = n_distinct(df$reserve_litter))
+  }) |>
+  ungroup()
+
+temp_summary <- hourly_temp_periods |>
+  group_by(period, profile) |>
+  dplyr::summarise(n_plots = n_distinct(reserve_litter),
+                   mean = mean(temp), sd = sd(temp),
+                   q05 = quantile(temp, 0.05), median = median(temp), q95 = quantile(temp, 0.95),
+                   .groups = "drop")
+temp_summary
+
+profile_pca_plot <- ggplot(climate_profiles, aes(PC1, PC2)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_point(aes(colour = profile), size = 3, alpha = 0.85) +
+  ggrepel::geom_text_repel(data = distinct(climate_profiles, reserve_code, .keep_all = TRUE),
+                           aes(label = reserve_code), size = 2.8, max.overlaps = Inf,
+                           segment.size = 0.2, colour = "grey30") +
+  scale_colour_manual(values = profile_colors, name = "Climate profile") +
+  labs(x = "PC1 (stable \u2192 variable)", y = "PC2 (cold \u2192 warm)") +
+  apatheme +
+  theme(legend.position = "none")
+
+temp_density_plot <- ggplot(dplyr::filter(temp_density, period == "Annual (MAT)"),
+                            aes(temp, density, colour = profile)) +
+  geom_line(linewidth = 1) +
+  scale_colour_manual(values = profile_colors, name = "Climate profile") +
+  labs(x = "Temperature (\u00b0C)", y = "Probability density") +
+  apatheme +
+  theme(legend.position = c(0.85, 0.85),
+        legend.background = element_rect(fill = alpha("white", 0.6)),
+        legend.key.size = unit(0.4, "cm"),
+        legend.text = element_text(size = 10),
+        legend.title = element_text(size = 11))
+
+climate_profiles_plot <- ggarrange(profile_pca_plot, temp_density_plot,
+                                   nrow = 1, widths = c(1, 1.1), labels = "AUTO")
+climate_profiles_plot
+
+ggsave(here::here("plots/climate_profiles_temp_distribution.png"), climate_profiles_plot,
+       width = 300, height = 130, units = "mm", dpi = 300, bg = "white")
+```
+
+Same reconstruction restricted to each plot's warm season: the warmest quarter (the window defining BIO10, `T_WarmQ`) and the warmest month (the month defining BIO5, `T_MaxWarmMo`; BIO5 is the upper edge of that month's distribution). Windows are identified per plot, so they can differ between sites.
+
+```{r climate-profiles-warm-season, message=FALSE, warning=FALSE, results='hold', echo=FALSE, fig.width=13, fig.height=4.5}
+temp_density_periods_plot <- ggplot(temp_density, aes(temp, density, colour = profile)) +
+  geom_line(linewidth = 1) +
+  facet_wrap(~period, nrow = 1) +
+  scale_colour_manual(values = profile_colors, name = "Climate profile") +
+  labs(x = "Temperature (\u00b0C)", y = "Probability density") +
+  apatheme +
+  theme(legend.position = "bottom",
+        strip.background = element_blank(),
+        strip.text = element_text(size = 11, face = "bold"))
+temp_density_periods_plot
+
+ggsave(here::here("plots/climate_profiles_temp_distribution_periods.png"), temp_density_periods_plot,
+       width = 320, height = 120, units = "mm", dpi = 300, bg = "white")
+```
+
 ###### Printing PCA plots
 
 ```{r print-pca-plots}
@@ -228,15 +361,18 @@ ggsave(here::here("plots/PCAs/clim&litter_PCA_contributions.png"),
 
 ```{r map-pca-combined}
 map_pca_combined <- ggarrange(
-  site_map,
+  # Legend moved inside the map so the map can use the full column width
+  site_map + theme(legend.position = "inside",
+                   legend.position.inside = c(0.8, 0.8)),
   ggarrange(pca_plot + theme(legend.position = "none"),
-            pca_plot_litt_md, ncol = 2, labels = c("B", "C")),
-  nrow = 2, heights = c(0.8, 1), labels = "A"
+            pca_plot_litt_md, nrow = 2, labels = c("B", "C"), align = "v"),
+  ncol = 2, widths = c(0.9, 1), labels = c("A", "")
 )
 map_pca_combined
 
+# California's fixed map aspect sets the canvas shape; taller canvases leave blank space around the map
 ggsave(here::here("plots/site_map_clim&litter_PCA.png"), map_pca_combined,
-       width = 280, height = 240, units = "mm", dpi = 300, bg = "white")
+       width = 250, height = 200, units = "mm", dpi = 300, bg = "white")
 ```
 
 ```{r save-rds, include=FALSE}
@@ -245,4 +381,7 @@ saveRDS(pcadf, here::here("results/rds/pcadf_clim.rds"))
 saveRDS(PCAloads, here::here("results/rds/PCAloads_clim.rds"))
 saveRDS(highlyCorrelated, here::here("results/rds/highlyCorrelated.rds"))
 saveRDS(bioclim_labels, here::here("results/rds/bioclim_labels.rds"))
+saveRDS(climate_profiles, here::here("results/rds/climate_profiles.rds"))
+saveRDS(temp_density, here::here("results/rds/climate_profile_temp_density.rds"))
+saveRDS(temp_density_all, here::here("results/rds/climate_temp_density_all_sites.rds"))
 ```

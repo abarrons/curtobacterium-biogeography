@@ -1,0 +1,579 @@
+---
+title: "Curtobacterium trait–environment analysis: community-weighted means, max tests and multilevel models"
+---
+
+::: callout-note
+This report was generated using AI under general human direction. At the time of generation, the contents have not been comprehensively reviewed by a human analyst.
+
+```{=html}
+<!--
+To indicate human review: Delete the line above about contents not being reviewed, and replace this comment with:
+The contents have been reviewed and validated by [Your Name], [Your Role] on [Date].
+-->
+```
+:::
+
+# Setup
+
+The report reads results saved by `11_traits.Rmd`: CSV tables in `tables/trait_env/` and `tables/CWM_validation_*.csv`, and cached permutation and model results in `cache/`. Nothing is re-fitted here.
+
+```{r}
+#| label: load-packages
+library(tidyverse)
+library(knitr)
+library(here)
+library(ggh4x)
+```
+
+```{r}
+#| label: load-data
+tab_dir <- here::here("tables", "trait_env")
+read_tab <- function(file) read_csv(file.path(tab_dir, file), show_col_types = FALSE)
+
+attrition        <- read_tab("data_sample_attrition.csv")
+traits           <- read_tab("data_subclade_traits.csv")
+sites            <- read_tab("data_site_summary.csv")
+samples          <- read_tab("data_sample_level.csv")
+rescale_cmp      <- read_tab("data_cwm_rescaling_comparison.csv")
+diag_traits      <- read_tab("diag_trait_correlations.csv")
+diag_litter_clim <- read_tab("diag_litter_climate_cor.csv")
+diag_icc         <- read_tab("diag_litter_ICC_all_vars.csv")
+res_A            <- read_tab("analysis_A_site_lm_maxtest.csv")
+res_B            <- read_tab("analysis_B_lmer_maxtest.csv")
+res_B_lci        <- read_tab("analysis_B_LCI_sensitivity.csv")
+res_B2           <- read_tab("analysis_B2_pH_traits_litter_maxtest.csv")
+res_C            <- read_tab("analysis_C_glmmTMB_variants.csv")
+
+# Subclade-permutation null distributions cached by 11_traits.Rmd
+null_A  <- readRDS(here::here("cache", "te_A_perm9999.rds"))
+null_B  <- readRDS(here::here("cache", "te_B_perm9999.rds"))
+null_B2 <- readRDS(here::here("cache", "te_B2_litter_perm9999.rds"))
+
+# Project palettes and the random-forest plotting helper
+source(here::here("R", "colors_themes.R"))
+source(here::here("R", "rf_functions.R"))
+```
+
+```{r}
+#| label: helpers
+okabe <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9")
+report_theme <- theme_bw(base_size = 10) +
+  theme(panel.grid.minor = element_blank(),
+        strip.background = element_rect(fill = "grey95", colour = "grey60"))
+
+fmt_p <- function(p) ifelse(is.na(p), "", format.pval(p, digits = 2, eps = 1e-4))
+fmt   <- function(x, d = 2) formatC(x, format = "f", digits = d)
+rng   <- function(x, d = 2) paste0(fmt(min(x), d), "–", fmt(max(x), d))
+
+resp_labels <- c(CWM_Topt = "CWM Topt (°C)", CWM_ctmax = "CWM CTmax (°C)",
+                 CWM_pHopt_k = "CWM pH opt", CWM_pHmax_k = "CWM pH max")
+litter_vars   <- c("pH", "lignin", "cellulose", "hemicellulose", "crude_protein")
+litter_labels <- c(pH = "pH", lignin = "Lignin (%)", cellulose = "Cellulose (%)",
+                   hemicellulose = "Hemicellulose (%)", crude_protein = "Crude protein (%)")
+```
+
+# Summary
+
+- **Data.** `{r} nrow(samples)` litter samples from `{r} nrow(sites)` sites (PRISM climate cells), and `{r} nrow(traits)` *Curtobacterium* subclades with lab-measured thermal and pH traits.
+- **Earlier CWM regressions overstated the signal.** In the first CWM analyses, trait weights did not sum to 1, so CWMs largely tracked trait coverage. After rescaling, random forests still found modest predictive skill, driven almost entirely by lignin.
+- **Max tests.** Because traits are fixed per subclade, every CWM test was re-run as a max test, combining site-side and subclade-side permutations.
+  - Thermal CWMs × climate: no support (p_max `{r} rng(res_A$p_max)`).
+  - pH CWMs × litter pH: no support (p_max `{r} rng(res_B$p_max[res_B$role == "test"])`).
+  - pH CWMs × each of five litter variables: none of 20 tests survives FDR correction (smallest q = `{r} fmt(min(res_B2$q_BH))`).
+- **Lignin was a composition effect.** The strong lignin associations (mixed-model p as low as `{r} fmt_p(min(res_B2$p_row[res_B2$variable == "lignin"]))`) are not distinguishable from what random traits would produce given how composition tracks litter chemistry.
+- **Multilevel models agree.** glmmTMB models of subclade abundance found no environment × trait interaction surviving FDR correction in any of three model variants.
+- **Conclusion.** No trait–environment matching is supported. With `{r} nrow(traits)` subclades and `{r} nrow(sites)` sites, power is limited, so these are inconclusive results rather than evidence of absence.
+
+# Background and aims
+
+The question is whether *Curtobacterium* communities shift towards subclades whose lab-measured physiology matches local conditions: higher thermal optima (Topt) and maxima (CTmax) in warmer climates, and pH optima and maxima that track litter pH.
+
+The standard approach regresses community-weighted means (CWMs) on environmental variables. Each subclade has a single fixed trait value, so this regression has inflated type I error: CWMs correlate with the environment whenever composition does, even when traits are assigned at random (Peres-Neto, Dray & ter Braak 2017; Zelený 2018). The analyses below therefore use the **max test**:
+
+- **p_row (site side):** permute environmental values across sites (or use the mixed-model p-value), and refit.
+- **p_col (subclade side):** permute trait values across subclades, recompute the CWMs from the same abundance matrix, and refit.
+- **p_max:** the larger of the two. A relationship is supported only if it beats both nulls.
+- **q:** the Benjamini–Hochberg FDR-adjusted p_max within each family of tests. q is the lowest false discovery rate at which a test would count as a discovery; q = 0.47 means nearly half of such "discoveries" would be expected to be false.
+
+# Data
+
+## Samples and sites
+
+```{r}
+#| label: tbl-attrition
+#| tbl-cap: "Sample attrition from 94 sequenced samples to the 80 analysed."
+attrition |> mutate(samples = replace_na(samples, "")) |> kable()
+```
+
+Sites are PRISM climate cells (n = `{r} nrow(sites)`). At 8 reserves the DV and G plots fall in different cells, so there a site is reserve × litter type; elsewhere it is the reserve. Sites hold `{r} rng(sites$n_samples, 0)` samples; `{r} sum(sites$n_samples == 1)` sites have a single sample.
+
+## Subclade traits
+
+```{r}
+#| label: tbl-traits
+#| tbl-cap: "Trait values (medians across isolates) for the 14 trait-covered subclades."
+traits |> arrange(subclade) |> kable(digits = 2)
+```
+
+## Community-weighted means
+
+For sample $i$, with the abundance share $w_{ik}$ of subclade $k$ and trait value $t_k$:
+
+$$\text{CWM}_i = \sum_k w_{ik}\, t_k$$
+
+Shares come from rarefied counts (1,900 reads). Subclades below 0.5% of a sample are set to zero, and only trait-covered subclades are used. Samples with less than 80% of their *Curtobacterium* abundance in trait-covered subclades are dropped. The remaining weights are **rescaled to sum to 1**. Trait coverage in the analysed samples ranges `{r} rng(samples$trait_coverage)`.
+
+# Earlier CWM analyses
+
+## Why rescaling mattered
+
+The first version of the CWMs summed $w_{ik} t_k$ over trait-covered subclades without rescaling, so each CWM equalled trait coverage × the true weighted mean.
+
+```{r}
+#| label: tbl-rescaling
+#| tbl-cap: "CWMs before and after rescaling: range and correlation with trait coverage, MAT and lignin (n = 80)."
+rescale_cmp |> kable(digits = 2)
+```
+
+```{r}
+#| label: fig-rescaling
+#| fig-cap: "Unrescaled CWMs largely track trait coverage; rescaled CWMs much less so. Each point is a sample."
+#| fig-width: 8
+#| fig-height: 5
+samples |>
+  dplyr::select(sampleID, trait_coverage, CWM_Topt, CWM_pHopt_k) |>
+  pivot_longer(c(CWM_Topt, CWM_pHopt_k), names_to = "trait", values_to = "rescaled") |>
+  mutate(`not rescaled` = rescaled * trait_coverage) |>
+  pivot_longer(c(rescaled, `not rescaled`), names_to = "version", values_to = "cwm") |>
+  mutate(version = factor(version, levels = c("not rescaled", "rescaled"))) |>
+  ggplot(aes(trait_coverage, cwm)) +
+  geom_point(alpha = 0.7, colour = okabe[1]) +
+  facet_grid2(trait ~ version, scales = "free_y", independent = "y",
+              labeller = labeller(trait = resp_labels)) +
+  labs(x = "Trait coverage (share of Curtobacterium abundance)", y = "CWM") +
+  report_theme
+```
+
+Before rescaling, the CWMs correlated strongly with coverage: r = `{r} fmt(rescale_cmp$r_coverage[rescale_cmp$trait == "Topt" & rescale_cmp$CWM_version == "not rescaled"])` for Topt and `{r} fmt(rescale_cmp$r_coverage[rescale_cmp$trait == "pHopt_k" & rescale_cmp$CWM_version == "not rescaled"])` for pH opt. Unrescaled CWM Topt values as low as `{r} fmt(min(rescale_cmp$min[rescale_cmp$trait == "Topt" & rescale_cmp$CWM_version == "not rescaled"]), 1)` °C lie below every real community mean. Even after rescaling, coverage still correlates with the CWMs (r = `{r} rng(rescale_cmp$r_coverage[rescale_cmp$CWM_version == "rescaled"])`). Trait-covered subclades are therefore not a random subset of the community, which is a caveat for every analysis below.
+
+The table below records results from GLMs fitted to the unrescaled CWMs. Those model caches were overwritten after rescaling, so the values are transcribed from the earlier run and are not reproducible from saved outputs.
+
+```{r}
+#| label: tbl-unrescaled-glm
+#| tbl-cap: "GLMs on unrescaled CWMs (recorded values from the earlier run; superseded)."
+tribble(
+  ~predictors,               ~response,      ~cv_r2,  ~p_model,   ~significant,
+  "Climate PCs + litter",    "CWM_Topt",     0.095,   "3.7e-04",  "lignin",
+  "Climate PCs + litter",    "CWM_ctmax",    0.120,   "1.5e-04",  "lignin",
+  "Climate PCs + litter",    "CWM_pHopt_k",  0.249,   "1.6e-06",  "pH, lignin",
+  "Climate PCs + litter",    "CWM_pHmax_k",  0.128,   "1.9e-04",  "lignin",
+  "MAT & MAP + litter",      "CWM_Topt",     0.095,   "2.5e-04",  "lignin",
+  "MAT & MAP + litter",      "CWM_ctmax",    0.127,   "9.2e-05",  "lignin",
+  "MAT & MAP + litter",      "CWM_pHopt_k",  0.258,   "1.1e-06",  "lignin",
+  "MAT & MAP + litter",      "CWM_pHmax_k",  0.133,   "1.0e-04",  "lignin"
+) |>
+  kable(col.names = c("Predictors", "Response", "10-fold CV R²", "Model p", "Significant terms"))
+```
+
+## Random forests and GLMs on rescaled CWMs
+
+These analyses used `run_rf_analysis()` and `run_glm_analysis()` from `R/rf_functions.R`, i.e. the same workflow as the clade and subclade models in `10_pdp.Rmd`. Model p-values are the A3 permuted CV p (RF) or the F-test p (GLM). Neither accounts for fixed-trait inflation.
+
+```{r}
+#| label: tbl-earlier-models
+#| tbl-cap: "Earlier RF and GLM models on rescaled CWMs (10-fold CV R², model p and significant predictors)."
+read_validation <- function(file, predictors, model) {
+  d <- read_csv(here("tables", file), show_col_types = FALSE)
+  p_name <- intersect(c("Permuted CV p-value", "Overall model p-value (F-test)"), names(d))
+  tibble(predictors = predictors, model = model, response = d$response,
+         cv_r2 = d$`10-fold CV R²`, p_model = as.character(d[[p_name]]),
+         significant = replace_na(as.character(d$sig_vars), "none"))
+}
+earlier <- bind_rows(
+  read_validation("CWM_validation_RF_climPC_litt.csv",       "Climate PCs + litter",   "RF"),
+  read_validation("CWM_validation_GLM_climPC_litt.csv",      "Climate PCs + litter",   "GLM"),
+  read_validation("CWM_validation_RF_MATMAP_litt.csv",       "MAT & MAP + litter",     "RF"),
+  read_validation("CWM_validation_GLM_MATMAP_litt.csv",      "MAT & MAP + litter",     "GLM"),
+  read_validation("CWM_validation_rf_thermal_climPC.csv",    "Climate PCs only",       "RF"),
+  read_validation("CWM_validation_glm_thermal_climPC.csv",   "Climate PCs only",       "GLM"),
+  read_validation("CWM_validation_rf_thermal_bioclim19.csv", "19 bioclim variables",   "RF"),
+  read_validation("CWM_validation_glm_thermal_bioclim19.csv","19 bioclim variables",   "GLM"),
+  read_validation("CWM_validation_rf_pH_litt.csv",           "Litter chemistry only",  "RF"),
+  read_validation("CWM_validation_glm_pH_litt.csv",          "Litter chemistry only",  "GLM")
+)
+earlier |>
+  kable(digits = 3, col.names = c("Predictors", "Model", "Response", "10-fold CV R²",
+                                  "Model p", "Significant predictors"))
+```
+
+Once the thermal CWMs were modelled against climate alone (climate PCs or all 19 bioclim variables), CV R² was ≤ 0 for both RF and GLM: climate had no out-of-sample predictive skill. The skill seen in the combined models came from lignin. For the pH CWMs against litter chemistry, the RF outperformed the GLM, consistent with the step-like lignin response below.
+
+```{r}
+#| label: fig-earlier-rf-pdp
+#| fig-cap: "Random forest partial dependence of the pH-trait CWMs on litter chemistry (rescaled CWMs; bootstrap 95% bands). The lignin response is step-like, with higher CWMs below roughly 8–10% lignin."
+#| fig-width: 10
+#| fig-height: 5.5
+rf_pH <- map(c(CWM_pHopt_k = "CWM_pHopt_k", CWM_pHmax_k = "CWM_pHmax_k"), \(r) {
+  res <- readRDS(here("cache", paste0("cwm_rf_pH_litt_", r, ".rds")))
+  res$pdp_ci_df$response      <- r
+  res$imp_results_rf$response <- r
+  res
+})
+rf_pH_plots <- plot_models_by_response(
+  rf_pH, clim_vars = character(0),
+  litter_vars = c("lignin", "cellulose", "hemicellulose", "crude_protein", "pH"),
+  feature_levels = c("lignin", "cellulose", "hemicellulose", "crude protein", "pH"),
+  palette = allvars_pallete3, theme = report_theme)
+rf_pH_plots$pdp_plot
+```
+
+The rest of this report asks whether these patterns survive once fixed-trait inflation and the nesting of samples within sites are accounted for.
+
+# Methods
+
+## Analysis A: thermal CWMs × climate (site level)
+
+Climate is measured per site, so Analysis A uses site means of the sample CWMs (n = `{r} nrow(sites)`). There are 10 single-predictor `lm()` fits: CWM Topt and CWM CTmax, each against MAT, BIO10 (mean temperature of the warmest quarter), BIO5 (maximum temperature of the warmest month), climate PC1 and climate PC2. MAT, BIO10 and BIO5 are the trait-matched tests; the PCs are a robustness check. Predictors are z-scored across sites. p_row permutes predictor values across sites; p_col permutes traits across subclades, recomputes sample CWMs, and re-aggregates to site means (9,999 permutations each). BH correction is applied across the 10 tests.
+
+## Analysis B: pH CWMs × litter pH (sample level, nested)
+
+Litter chemistry is measured per sample, so each variable $x$ is split into a site mean $\bar{x}_s$ and a within-site deviation $x_i - \bar{x}_s$. The model is:
+
+```         
+lmer(CWM ~ pH_site_mean + pH_within + LCI_site_mean + (1 | site))
+```
+
+LCI is the lignocellulose index, lignin / (lignin + cellulose). The site-mean term compares sites (confounded with anything else that differs among sites). The within-site term compares samples within the same site (site acts as its own control, but over a narrow range). p_row is the Satterthwaite p-value (lmerTest); p_col refits the model to CWMs rebuilt from permuted traits. BH correction is applied across the four pH terms. LCI is a covariate and is not tested.
+
+## Analysis 4b: pH CWMs × each litter variable
+
+The same decomposition and max test is applied to each of the five litter variables in turn (pH, lignin, cellulose, hemicellulose, crude protein): `lmer(CWM ~ x_site_mean + x_within + (1 | site))`, with no covariates. That gives 2 traits × 5 variables × 2 levels = 20 tests, with BH correction across all 20.
+
+## Analysis C: multilevel abundance models (glmmTMB)
+
+These models use one row per subclade × sample (14 × 80), with rarefied counts as the response:
+
+```         
+count ~ env * trait + (1 + env | subclade) + (1 | site) + (1 | subclade:site)
+        + (1 | site:sample) + offset(log(total count))
+```
+
+The env × trait interaction is the test; the random slope of env by subclade controls its type I error. Thermal traits are crossed with MAT, BIO10 and BIO5; pH traits with pH_site_mean and pH_within. Three variants were fitted:
+
+1.  nbinom2 on counts, as originally specified.
+2.  nbinom2 with a diagonal (uncorrelated) random-slope covariance for the pH models.
+3.  Tweedie on shares (count / total), with no offset.
+
+BH correction is applied within each variant and trait family.
+
+# Diagnostics
+
+```{r}
+#| label: tbl-diag-traits
+#| tbl-cap: "Correlations among the four traits across the 14 subclades."
+diag_traits |> kable(digits = 3)
+```
+
+```{r}
+#| label: tbl-diag-litter-clim
+#| tbl-cap: "Correlations of site-mean litter pH and LCI with the climate predictors (n = 30 sites)."
+diag_litter_clim |> kable(digits = 3)
+```
+
+```{r}
+#| label: tbl-diag-icc
+#| tbl-cap: "Share of variance among sites (ICC) for each litter variable (n = 80 samples, 30 sites)."
+diag_icc |> kable(digits = 3)
+```
+
+- **Thermal traits overlap.** Topt and CTmax are strongly correlated (r = `{r} fmt(diag_traits$pearson_r[diag_traits$trait_1 == "Topt" & diag_traits$trait_2 == "ctmax"])`, n = 14), so tests on the two are not independent evidence.
+- **Litter pH is largely separate from the trait-matched climate variables.** Its correlation with MAT, BIO10 and BIO5 is \|r\| ≤ `{r} fmt(max(abs(diag_litter_clim$pearson_r[diag_litter_clim$litter == "pH_site_mean" & diag_litter_clim$climate %in% c("MAT", "BIO10", "BIO5")])))`, so climate and litter-pH effects can in principle be read separately. Climate PC1 is the exception (r = `{r} fmt(diag_litter_clim$pearson_r[diag_litter_clim$litter == "pH_site_mean" & diag_litter_clim$climate == "PC1"])`).
+- **The variables vary at different levels.** Litter pH varies mostly among sites (ICC = `{r} fmt(diag_icc$ICC[diag_icc$variable == "pH"])`), so its within-site test covers a narrow range. Cellulose varies almost entirely within sites (ICC ≈ `{r} fmt(diag_icc$ICC[diag_icc$variable == "cellulose"])`), so its among-site term mostly averages within-site noise.
+
+# Results
+
+## Analysis A: thermal CWMs × climate
+
+```{r}
+#| label: tbl-A
+#| tbl-cap: "Analysis A: site-mean CWM ~ z(climate predictor), n = 30 sites. Estimates are °C of CWM per SD of the predictor. q_BH: BH across all 10 tests; q_BH_matched: BH across the 6 trait-matched tests."
+res_A |>
+  select(response, predictor, role, estimate, se, statistic, p_row, p_col, p_max, q_BH, q_BH_matched) |>
+  mutate(across(c(p_row, p_col, p_max, q_BH, q_BH_matched), fmt_p)) |>
+  kable(digits = 3)
+```
+
+```{r}
+#| label: fig-A
+#| fig-cap: "Site-mean thermal CWMs against the trait-matched climate predictors (n = 30). Lines are OLS fits with naive 95% CIs for display; inference uses p_max, and q is BH-adjusted across the 6 trait-matched tests."
+knitr::include_graphics(here::here("plots", "trait_env", "fig_A_site_CWM_climate_matched.png"))
+```
+
+None of the 10 tests is supported (p_max `{r} rng(res_A$p_max)`, q = `{r} fmt(min(res_A$q_BH))` for all; restricting the correction to the 6 trait-matched tests gives q_BH_matched `{r} rng(res_A$q_BH_matched[res_A$role == "trait-matched"])`). Slopes are small: at most `{r} fmt(max(abs(res_A$estimate)))` °C of CWM per SD of the predictor. In every test p_col exceeds p_row, so the trait-permutation null is the binding constraint.
+
+## Analysis B: pH CWMs × litter pH
+
+```{r}
+#| label: tbl-B
+#| tbl-cap: "Analysis B: CWM ~ pH_site_mean + pH_within + LCI_site_mean + (1 | site), n = 80 samples, 30 sites. Estimates are CWM units per SD."
+res_B |>
+  select(response, predictor, role, estimate, se, df, statistic, p_row, p_col, p_max, q_BH) |>
+  mutate(across(c(p_row, p_col, p_max, q_BH), fmt_p)) |>
+  kable(digits = 4)
+```
+
+```{r}
+#| label: tbl-B-lci
+#| tbl-cap: "Sensitivity of the pH estimates to the LCI covariate."
+res_B_lci |>
+  select(response, predictor, estimate, se, estimate_noLCI, se_noLCI, change_in_SE_units) |>
+  kable(digits = 4)
+```
+
+```{r}
+#| label: fig-B
+#| fig-cap: "pH-trait CWMs against litter pH among sites (site means, n = 30) and within sites (site-centred, n = 80). Points are coloured by site; lines are pooled OLS fits for display."
+#| fig-width: 8
+#| fig-height: 6
+figB_data <- bind_rows(
+  sites |> transmute(site, level = "Among sites", x = pH_site_mean, CWM_pHopt_k, CWM_pHmax_k),
+  samples |>
+    group_by(site) |>
+    mutate(across(c(CWM_pHopt_k, CWM_pHmax_k), \(v) v - mean(v))) |>
+    ungroup() |>
+    transmute(site, level = "Within sites", x = pH_within, CWM_pHopt_k, CWM_pHmax_k)
+) |>
+  pivot_longer(c(CWM_pHopt_k, CWM_pHmax_k), names_to = "response", values_to = "y") |>
+  mutate(response = factor(response, levels = c("CWM_pHopt_k", "CWM_pHmax_k")))
+figB_ann <- res_B |>
+  filter(role == "test") |>
+  mutate(response = factor(response, levels = c("CWM_pHopt_k", "CWM_pHmax_k")),
+         level = if_else(predictor == "z_pH_site_mean", "Among sites", "Within sites"),
+         label = paste0("p_max = ", fmt_p(p_max), ", q = ", fmt_p(q_BH)))
+ggplot(figB_data, aes(x, y)) +
+  geom_smooth(method = "lm", formula = y ~ x, colour = "black", fill = "grey60", alpha = 0.2) +
+  geom_point(aes(colour = site), size = 1.8, alpha = 0.85) +
+  geom_text(data = figB_ann, aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.05, vjust = 1.5, size = 2.8, inherit.aes = FALSE) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.18))) +
+  scale_colour_viridis_d(guide = "none") +
+  facet_grid2(response ~ level, scales = "free", independent = "all",
+              labeller = labeller(response = resp_labels)) +
+  labs(x = "Litter pH (among: site mean; within: deviation from site mean)",
+       y = "CWM (among: site mean; within: site-centred)") +
+  report_theme
+```
+
+Neither level of litter pH is supported for either trait (p_max `{r} rng(res_B$p_max[res_B$role == "test"])`). The LCI covariate is negatively associated with both pH CWMs (Satterthwaite p ≈ `{r} fmt(max(res_B$p_row[res_B$role == "covariate"]), 2)`). Dropping it shifts the pH_site_mean estimates by about 1 SE, so site-mean pH and site-mean LCI share variance.
+
+## Analysis 4b: pH CWMs × each litter variable
+
+```{r}
+#| label: tbl-B2
+#| tbl-cap: "Analysis 4b: CWM ~ x_site_mean + x_within + (1 | site) for each litter variable. BH correction across all 20 tests."
+res_B2 |>
+  mutate(across(c(p_row, p_col, p_max, q_BH), fmt_p)) |>
+  kable(digits = 4)
+```
+
+```{r}
+#| label: b2-plot-function
+figB2_data <- map_dfr(litter_vars, \(v) {
+  among <- samples |>
+    group_by(site) |>
+    summarise(x = first(.data[[paste0(v, "_site_mean")]]),
+              across(c(CWM_pHopt_k, CWM_pHmax_k), mean), .groups = "drop") |>
+    mutate(level = "among sites")
+  within <- samples |>
+    group_by(site) |>
+    mutate(across(c(CWM_pHopt_k, CWM_pHmax_k), \(y) y - mean(y))) |>
+    ungroup() |>
+    transmute(site, x = .data[[paste0(v, "_within")]], CWM_pHopt_k, CWM_pHmax_k,
+              level = "within sites")
+  bind_rows(among, within) |> mutate(variable = v)
+}) |>
+  pivot_longer(c(CWM_pHopt_k, CWM_pHmax_k), names_to = "response", values_to = "y") |>
+  mutate(variable = factor(variable, levels = litter_vars))
+
+plot_B2 <- function(resp) {
+  ann <- res_B2 |>
+    filter(response == resp) |>
+    mutate(variable = factor(variable, levels = litter_vars),
+           label = paste0("p_max = ", fmt_p(p_max), "\nq = ", fmt_p(q_BH)))
+  figB2_data |>
+    filter(response == resp) |>
+    ggplot(aes(x, y)) +
+    geom_smooth(method = "lm", formula = y ~ x, colour = "black", fill = "grey60", alpha = 0.2) +
+    geom_point(aes(colour = site), size = 1.4, alpha = 0.8) +
+    geom_text(data = ann, aes(x = -Inf, y = Inf, label = label),
+              hjust = -0.05, vjust = 1.2, size = 2.5, inherit.aes = FALSE) +
+    scale_x_continuous(n.breaks = 4) +
+    scale_y_continuous(expand = expansion(mult = c(0.05, 0.3))) +
+    scale_colour_viridis_d(guide = "none") +
+    facet_grid2(level ~ variable, scales = "free", independent = "all",
+                labeller = labeller(variable = as_labeller(litter_labels, default = label_wrap_gen(12)))) +
+    labs(x = "Litter variable (among: site mean; within: deviation from site mean)",
+         y = "CWM (among: site mean; within: site-centred)") +
+    report_theme +
+    theme(axis.text = element_text(size = 7))
+}
+```
+
+```{r}
+#| label: fig-B2-pHopt
+#| fig-cap: "CWM pH opt against each litter variable, among and within sites. Lines are pooled OLS fits for display; inference uses the mixed model and p_max."
+#| fig-width: 11
+#| fig-height: 5.5
+plot_B2("CWM_pHopt_k")
+```
+
+```{r}
+#| label: fig-B2-pHmax
+#| fig-cap: "CWM pH max against each litter variable, among and within sites."
+#| fig-width: 11
+#| fig-height: 5.5
+plot_B2("CWM_pHmax_k")
+```
+
+```{r}
+#| label: b2-lignin-values
+lig <- res_B2 |> filter(response == "CWM_pHopt_k", variable == "lignin")
+```
+
+None of the 20 tests survives FDR correction (smallest q = `{r} fmt(min(res_B2$q_BH))`). The among-site p-values are generally smaller than the within-site ones, but site-level comparisons are the most confounded.
+
+Lignin shows the gap between site-side and subclade-side evidence most clearly. For CWM pH opt, the mixed-model p is `{r} fmt_p(lig$p_row[lig$level == "among sites"])` (among sites) and `{r} fmt_p(lig$p_row[lig$level == "within sites"])` (within sites). The trait-permutation p is `{r} fmt_p(lig$p_col[lig$level == "among sites"])` and `{r} fmt_p(lig$p_col[lig$level == "within sites"])`. Composition clearly shifts with lignin, but CWMs built from random traits shift about as much.
+
+The closest result is CWM pH opt \~ site-mean litter pH (p_max = `{r} fmt_p(res_B2$p_max[res_B2$response == "CWM_pHopt_k" & res_B2$variable == "pH" & res_B2$level == "among sites"])`). Its slope is negative, the opposite of trait matching.
+
+## Analysis C: multilevel abundance models
+
+```{r}
+#| label: fig-C
+#| fig-cap: "Environment × trait interaction estimates (±1.96 SE) from glmmTMB, across three model variants. Estimates are on the log scale per SD of the environment and per SD of the trait."
+#| fig-width: 9
+#| fig-height: 6
+res_C |>
+  mutate(trait = str_remove_all(response, "abundance \\(trait = |\\)"),
+         test = paste0(trait, " × ", if_else(predictor == "litter pH",
+                                             str_remove(term, ":trait_z"), predictor)),
+         variant = factor(variant, levels = c("nbinom2 counts (original)",
+                                              "nbinom2 counts, diag pH slopes",
+                                              "Tweedie shares"))) |>
+  ggplot(aes(estimate, fct_rev(test), colour = variant)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_pointrange(aes(xmin = estimate - 1.96 * se, xmax = estimate + 1.96 * se),
+                  position = position_dodge(width = 0.6), size = 0.3) +
+  scale_colour_manual(values = okabe[1:3]) +
+  labs(x = "Interaction estimate (log scale)", y = NULL, colour = "Model variant") +
+  report_theme +
+  theme(legend.position = "bottom")
+```
+
+```{r}
+#| label: tbl-C
+#| tbl-cap: "Analysis C: interaction estimates, p-values and BH q-values (within variant and trait family)."
+res_C |>
+  select(variant, response, predictor, term, estimate, se, p, q_BH, converged, pd_hessian) |>
+  mutate(across(c(p, q_BH), fmt_p)) |>
+  kable(digits = 3)
+```
+
+```{r}
+#| label: tbl-C-checks
+#| tbl-cap: "Analysis C: convergence and DHARMa residual checks per model."
+res_C |>
+  distinct(variant, response, predictor, converged, pd_hessian,
+           dharma_uniformity_p, dharma_dispersion_p, dharma_zeroinfl_p) |>
+  mutate(across(starts_with("dharma"), fmt_p)) |>
+  kable(digits = 3)
+```
+
+No interaction survives FDR correction in any variant (smallest q = `{r} fmt(min(res_C$q_BH))`), and the estimates are nearly identical across variants. Three points on model adequacy:
+
+- **pH models.** In the original nbinom2 fits, the random-slope covariance collapsed (slope SD → 0, correlations of ±1), giving non-positive-definite Hessians; the pH max model did not converge. The diagonal-covariance refit converges cleanly, but the pH slope variances are still estimated at about 0.
+- **Dispersion.** nbinom2 fits are underdispersed (ratio ≈ 0.78), probably because rarefied counts are averages of 100 rarefactions. The Tweedie fits pass the dispersion test.
+- **Uniformity.** DHARMa rejects residual uniformity in every model, but the deviation is modest (KS D ≈ 0.08–0.09 with 1,120 rows). Residuals are compressed toward the centre, which suggests the p-values are, if anything, slightly conservative.
+
+The pH opt × site-mean pH interaction is nominally significant in all three variants (p = `{r} rng(res_C$p[str_detect(res_C$response, "pHopt") & res_C$term == "pH_site_mean:trait_z"], 2)`) but does not survive FDR correction. Its negative sign matches the CWM result: subclades with higher pH optima are relatively less abundant on more alkaline litter.
+
+# Supplementary: trait-permutation null distributions
+
+```{r}
+#| label: fig-null-A-B
+#| fig-cap: "Distribution of the t statistic when traits are permuted across subclades (9,999 permutations) for Analyses A and B. Orange line: observed t. The nulls are much wider than a standard t distribution, which is the inflation the max test corrects for."
+#| fig-width: 11
+#| fig-height: 7
+null_AB <- bind_rows(
+  null_A |> transmute(test = paste0("A: ", str_remove(response, "CWM_"), " ~ ", predictor),
+                      statistic, null_t = null_col),
+  imap_dfr(null_B, \(res, tr) tibble(
+    test = paste0("B: ", tr, " ~ ", str_remove(rownames(res$null), "^z_")),
+    statistic = res$table$statistic[match(rownames(res$null), res$table$predictor)],
+    null_t = map(rownames(res$null), \(term) res$null[term, ])))
+) |>
+  unnest(null_t)
+ggplot(null_AB, aes(null_t)) +
+  geom_histogram(bins = 60, fill = "grey70") +
+  geom_vline(aes(xintercept = statistic), colour = okabe[2], linewidth = 0.8) +
+  facet_wrap(~ test, scales = "free", ncol = 4) +
+  labs(x = "t under trait permutation", y = "Count") +
+  report_theme +
+  theme(strip.text = element_text(size = 7))
+```
+
+```{r}
+#| label: fig-null-B2
+#| fig-cap: "Trait-permutation null distributions for Analysis 4b (pH-trait CWMs × each litter variable)."
+#| fig-width: 11
+#| fig-height: 8
+map_dfr(null_B2, \(res) map_dfr(rownames(res$null), \(term) tibble(
+  test = paste0(str_remove(res$table$response[1], "CWM_"), " ~ ", str_remove(term, "^z_")),
+  statistic = res$table$statistic[res$table$predictor == term],
+  null_t = res$null[term, ]))) |>
+  ggplot(aes(null_t)) +
+  geom_histogram(bins = 60, fill = "grey70") +
+  geom_vline(aes(xintercept = statistic), colour = okabe[2], linewidth = 0.8) +
+  facet_wrap(~ test, scales = "free", ncol = 5) +
+  labs(x = "t under trait permutation", y = "Count") +
+  report_theme +
+  theme(strip.text = element_text(size = 6.5))
+```
+
+# Discussion
+
+## What is and is not supported
+
+No analysis supports a CWM shift in thermal traits along the climate gradient, or in pH traits along litter chemistry, once fixed-trait inflation and the nesting of samples within sites are accounted for. The multilevel abundance models, which test the same question from the subclade side, agree. Specific slopes from these analyses should therefore not be interpreted as effects.
+
+## The lignin pattern was compositional
+
+The most consistent signal in the earlier analyses was lignin: it dominated the random-forest importances and gave very small p-values in naive and mixed-model regressions. The max test shows that subclade composition changes with litter fibre chemistry, but the measured pH and thermal traits of the subclades add little beyond that. Lignin–CWM associations should not be presented as evidence of trait matching. The composition response itself is real and consistent with the earlier PERMANOVA and db-RDA results, but it is not organised along these traits.
+
+## Lab traits versus field conditions
+
+Subclade Topt values (`{r} rng(traits$Topt, 1)` °C) lie well above the sites' mean annual temperatures (`{r} rng(sites$MAT, 1)` °C); the median subclade Topt exceeds BIO5 (the warmest monthly maximum) at `{r} sum(sites$BIO5 < median(traits$Topt))` of `{r} nrow(sites)` sites. Lab-measured optima may simply not be the axis along which these communities are filtered in the field. Other traits, dispersal limitation, priority effects or within-subclade variation could structure community turnover instead.
+
+## Can climate and litter effects be separated?
+
+For the trait-matched climate variables, yes in principle: site-mean litter pH is only weakly correlated with MAT, BIO10 and BIO5. Climate PC1 is partly confounded with litter pH, so the PC1 robustness check is not independent of the pH question. Within-site contrasts in litter pH cover a narrow range (ICC = `{r} fmt(diag_icc$ICC[diag_icc$variable == "pH"])`). Because some sites combine DV and G plots, within-site contrasts also partly reflect litter type.
+
+## Power
+
+With `{r} nrow(traits)` subclades, the subclade-side permutation has limited resolution, and with `{r} nrow(sites)` sites the site-side tests rest on few independent units. Non-significant results here mean "not detected", not "no effect". A power analysis would make this quantitative (see below).
+
+# Limitations and next steps
+
+- **Trait coverage.** Coverage still correlates with the rescaled CWMs (r = `{r} rng(rescale_cmp$r_coverage[rescale_cmp$CWM_version == "rescaled"])`), so trait-covered subclades are not a random subset of the community.
+- **Trait values.** Traits are subclade medians of isolate measurements. Within-subclade variation is ignored, and some subclades rest on few isolates.
+- **Abundance data.** Shares come from rarefied counts that are averages of 100 rarefactions. This causes the underdispersion seen in Analysis C, and true raw read counts per subclade were not used.
+- **Sample set and filters.** 13 samples without fibre chemistry and one low-coverage sample were excluded, and the 0.5% per-sample abundance filter removes up to about 2% of abundance.
+- **Next step 1: power analysis.** Plant trait–environment effects of known size through the abundance matrix, re-run the max tests, and estimate detection rates. That would let you state what effect sizes this design could detect.
+- **Next step 2: leave-one-subclade-out.** Check whether the weak pH opt × site-mean pH signal depends on one or two subclades.
+- **Next step 3: alternative traits or axes.** Consider traits closer to field conditions, or ordination-based approaches (RLQ / fourth-corner, already started in `11_traits.Rmd`), to describe composition–environment structure without assuming these specific traits drive it.
+
+# References
+
+- Peres-Neto, P. R., Dray, S. & ter Braak, C. J. F. (2017). Linking trait variation to the environment: critical issues with community-weighted mean correlation resolved by the location-based approach. *Ecography*, 40, 806–816.
+- Zelený, D. (2018). Which results of the standard test for community-weighted mean approach are too optimistic? *Journal of Vegetation Science*, 29, 953–966.
+- van de Pol, M. & Wright, J. (2009). A simple method for distinguishing within- versus between-subject effects using mixed models. *Animal Behaviour*, 77, 753–758. </content> </invoke>

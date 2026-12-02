@@ -2,6 +2,16 @@
 # Colors, palettes, and ggplot theme used throughout the analysis
 # =============================================================================
 
+# ggpubr/cowplot open a throwaway device to measure grobs (e.g. in ggarrange).
+# The base pdf(NULL) default can't resolve system fonts like "Arial" (used in
+# apatheme below), which fails with "failed to find or load PDF CID font" when
+# no graphics device is already open. Use ragg's device, which reads system
+# fonts, so the font always resolves.
+if (requireNamespace("cowplot", quietly = TRUE) &&
+    requireNamespace("ragg", quietly = TRUE)) {
+  cowplot::set_null_device("agg")
+}
+
 reserve_colors <- c(
   "#CBD588", "#5F7FC7", "#FFA500","#DA5724", "#CD9BCD", 
   "#AD6F3B", "#673770","#D14285", "#652926", "#C84248", 

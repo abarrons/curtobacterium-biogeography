@@ -1776,6 +1776,7 @@ dbrda_contributions_plot_constr_PCA_clim_litt_vars <- dbrda_contributions_PCA_cl
   geom_col(position = "dodge") +
       scale_fill_manual(values = allvars_pallete_2, name = "Variable") +
       scale_color_manual(values = allvars_pallete_2, name = "Variable") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
   # Add text labels with the asterisks above the bars; adjust vjust to position vertically
   geom_text(aes(label = sig),
             position = position_dodge(width = 0.9),
@@ -1803,6 +1804,12 @@ ggsave(here::here("plots/dBRDA/dbRDA_explained_constr_var_PCA_clim_litt_vars.png
        units = "mm",
        dpi = 300)
 
+```
+
+###### dbRDA fig. for manuscript
+
+
+```{r}
 panelA <- dbRDA_subclades_plot_PCA_clim_litt_vars_clean +
   theme(axis.title = element_text(size = 14),
         axis.text  = element_text(size = 13))
@@ -1814,7 +1821,9 @@ panelB <- dbrda_contributions_plot_constr_PCA_clim_litt_vars +
 ggarrange(panelA, panelB,
           nrow = 1,
           widths = c(1, 0.5),
-          labels = "AUTO")
+          align = "h",
+          labels = "AUTO",
+          font.label = list(size = 18))
 
 width <- 300
 ggsave(here::here("plots/dBRDA/subclades_dbRDA_PCA_clim_litt_vars.png"),
@@ -1825,7 +1834,9 @@ ggsave(here::here("plots/dBRDA/subclades_dbRDA_PCA_clim_litt_vars.png"),
        bg = "white")
 
 
+```
 
+```{r}
 ##climate and litter PCs
 
 dbrda_contributions_PCA_clim_litt <- rbind(dbrda_curto_contributions_resultsPCAclim_litt,

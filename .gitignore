@@ -68,7 +68,7 @@ results/metadata_summary.xlsx
 results/synth_fig/
 
 # ── Scripts beyond scope of 01–10 pipeline ────────────────────────────────────
-11_traits.Rmd
+#11_traits.Rmd
 12_gdm.Rmd
 13_reserves_rts.Rmd
 

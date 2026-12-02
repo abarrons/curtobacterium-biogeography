@@ -775,6 +775,14 @@ rug_all <- reshape2::melt(subclade_results$IIIA$rug) %>%
                        `PC2 clim` = "PC2")) |>
   mutate(feature = factor(feature, levels = feature_levels))
 
+# Observed subclade abundances in long form, for overlaying on the PDP panels
+subclade_obs_long <- build_subclade_obs_long(
+  obs_df         = subclades_Ab_md,
+  response_var   = "Abundance",
+  clim_vars_PC   = clim_vars_PC,
+  litter_vars    = litter_vars,
+  feature_levels = feature_levels)
+
 #### plot effects
 
 pdp_plot_ci_subclades <- all_pdp_ci_sub %>%
@@ -803,6 +811,12 @@ pdp_plot_ci_subclades <- all_pdp_ci_sub %>%
   
     # 4) Generate plot
     ggplot(aes(x = value, y = mean_pred, color = Subclade, linetype = significant)) +
+    
+      # 3.5) observed abundances
+      geom_point(data = subclade_obs_long |>
+                   dplyr::filter(Subclade %in% c("IC", "IIG", "IIIA", "IVB")),
+                 aes(x = value, y = obs_response, color = Subclade),
+                 inherit.aes = FALSE, alpha = 0.35, size = 1) +
     
       # 4) ribbon + line
       geom_line(size = 1) +
@@ -967,12 +981,19 @@ pdp_plot_ci_subclades_lowAb <- all_pdp_ci_sub %>%
     # 4) Generate plot
     ggplot(aes(x = value, y = mean_pred, color = Subclade, linetype = significant)) +
     
+      # 3.5) observed abundances
+      geom_point(data = subclade_obs_long |>
+                   dplyr::filter(!Subclade %in% c("IC", "IIG", "IIIA", "IVB")),
+                 aes(x = value, y = obs_response, color = Subclade),
+                 inherit.aes = FALSE, alpha = 0.35, size = 1) +
+    
       # 4) ribbon + line
       #geom_ribbon(aes(ymin = ci_lower, ymax = ci_upper, fill = feature), alpha = 0.2, colour = NA) +
       geom_line(size = 1) +
     
       # 5) percent y-axis
-      scale_y_continuous(labels = percent_format(scale = 100)) +
+      scale_y_continuous(labels = percent_format(scale = 100)#, limits = c(0, 0.05)
+                         ) +
     
       # 6) match your custom palette
       scale_color_manual(values = subclade_colors_bp) +
@@ -1035,7 +1056,7 @@ ggarrange(pdp_plot_ci_subclades_lowAb, imp_plot_pdp_rf_sub_lowAb,
 
 wdith <- 260
 
-ggsave(filename = here::here("plots/plots_pdp/pdp_plot_rf_subclades_PCAclim_litt_vars_lowAb.png"),
+ggsave(filename = here::here("plots/plots_pdp/pdp_plot_rf_subclades_PCAclim_litt_vars_lowAb_noyaxislim.png"),
        width =  width,
        height = width*0.75,
        units = "mm",
@@ -1133,6 +1154,14 @@ rug_all_glm_sub <- reshape2::melt(subclade_glm_results$IIIA$rug) %>%
   mutate(feature = dplyr::recode(feature, `PC1 clim` = "PC1", `PC2 clim` = "PC2")) |>
   mutate(feature = factor(feature, levels = feature_levels))
 
+# Observed subclade abundances in long form, for overlaying on the PDP panels
+subclade_obs_long <- build_subclade_obs_long(
+  obs_df         = subclades_Ab_md,
+  response_var   = "Abundance",
+  clim_vars_PC   = clim_vars_PC,
+  litter_vars    = litter_vars,
+  feature_levels = feature_levels)
+
 # --- High-abundance subclades ---
 
 imp_plot_pdp_glm_sub <- all_imp_sig_glm_sub %>%
@@ -1190,6 +1219,10 @@ pdp_plot_ci_subclades_glm <- all_pdp_ci_glm_sub %>%
   mutate(feature = factor(feature, levels = feature_levels)) |>
   dplyr::filter(Subclade %in% c("IC", "IIG", "IIIA", "IVB")) |>
   ggplot(aes(x = value, y = mean_pred, color = Subclade, linetype = significant)) +
+  geom_point(data = subclade_obs_long |>
+               dplyr::filter(Subclade %in% c("IC", "IIG", "IIIA", "IVB")),
+             aes(x = value, y = obs_response, color = Subclade),
+             inherit.aes = FALSE, alpha = 0.35, size = 1) +
   geom_line(size = 1) +
   scale_y_continuous(labels = percent_format(scale = 100)) +
   scale_color_manual(values = subclade_colors_bp, limits = c("IC", "IIG", "IIIA", "IVB")) +
@@ -1283,6 +1316,10 @@ print(imp_plot_pdp_glm_sub_lowAb)
   mutate(feature = factor(feature, levels = feature_levels)) |>
   dplyr::filter(!Subclade %in% c("IC", "IIG", "IIIA", "IVB")) |>
   ggplot(aes(x = value, y = mean_pred, color = Subclade, linetype = significant)) +
+  geom_point(data = subclade_obs_long |>
+               dplyr::filter(!Subclade %in% c("IC", "IIG", "IIIA", "IVB")),
+             aes(x = value, y = obs_response, color = Subclade),
+             inherit.aes = FALSE, alpha = 0.35, size = 1) +
   geom_line(size = 1) +
   scale_y_continuous(labels = percent_format(scale = 100)) +
   scale_color_manual(values = subclade_colors_bp) +
@@ -2538,4 +2575,37 @@ ggarrange(plotlist = pdp_heatmaps_glm_MATMAP_sig,
 ggsave(here::here("plots/plots_pdp/pdp_heatmap_glm_top4_subclades_MATMAP_sig_vars.png"),
        width = 100 * length(pdp_heatmaps_glm_MATMAP_sig), height = 160,
        units = "mm", dpi = 300, bg = "white")
+```
+
+####### RF summaries
+
+```{r rf-summaries}
+# Genus-level models are fitted and cached in 05_relative_abundance / 06_alpha_diversity
+curto_ra_res <- readRDS(here::here("cache/curto_ra_res.rds"))
+shannon_res  <- readRDS(here::here("cache/shannon_res.rds"))
+
+RF_summaries <- bind_rows(
+  curto_ra_res$summary_table |>
+    mutate(response = "relative abundance", tax_level = "Genus"),
+  shannon_res$summary_table |>
+    mutate(response = "Shannon", tax_level = "Genus"),
+  all_summaries |>
+    mutate(response = paste(Clade, "relative abundance"), tax_level = "Clade") |>
+    dplyr::select(-Clade),
+  # Rebuilt from subclade_results because all_summaries_sub was already pivoted wide
+  bind_rows(lapply(subclade_results, `[[`, "summary_table")) |>
+    mutate(response = paste(Subclade, "relative abundance"), tax_level = "Subclade") |>
+    dplyr::select(-Subclade)
+) |>
+  pivot_wider(
+    id_cols     = c(response, tax_level),
+    names_from  = Metric,
+    values_from = Value
+  )
+
+write.table(RF_summaries, file = here::here("plots/RF_validation_summaries.csv"), quote = F, row.names = F, col.names = T, sep = ",")
+
+mean(as.numeric(RF_summaries$`10-fold CV R²`))
+
+
 ```

@@ -141,20 +141,22 @@ pca_plot_litt_md <- ggplot(pca_litt_df_md, aes(PC1, PC2)) +
   scale_color_manual(values = ecosystem_colors, name = "Ecosystem") +
   geom_segment(data = PCAloads_litt_md,
                aes(x = 0, xend = PC1 * 1, y = 0, yend = PC2 * 1),
-               arrow = arrow(length = unit(0.3, "mm")), colour = "grey", inherit.aes = FALSE) +
+               arrow = arrow(length = unit(0.3, "mm")), colour = "grey30", inherit.aes = FALSE) +
   ggrepel::geom_text_repel(data = PCAloads_litt_md,
                             aes(x = PC1 * 1.07, y = PC2 * 1.07,
                                 label = gsub("_", " ", Variables)),
                             size = 4, colour = "darkblue", alpha = 0.95, fontface = "bold") +
   xlab("PC1 (53.47%)") + ylab("PC2 (18.10%)") +
   guides(color = "none",
-         shape = guide_legend(title.position = "top", title = "Litter type")) +
+         shape = guide_legend(title.position = "top", title = "Litter type",
+                              override.aes = list(size = 2.5))) +
   apatheme +
-  theme(legend.position = c(0.9, 0.85),
-        legend.background = element_rect(fill = alpha("white", 0.6)),
-        legend.key.size = unit(0.3, "cm"), legend.spacing.y = unit(0.15, "cm"),
+  theme(legend.position = c(0.886, 0.85 ),
+        legend.background = element_rect(fill = alpha("white", 0.6), colour = NA),
+        legend.box.background = element_blank(),
+        legend.key.size = unit(0.25, "cm"), legend.spacing.y = unit(0.11, "cm"),
         legend.margin = ggplot2::margin(2, 2, 2, 2),
-        legend.text = element_text(size = 10),
+        legend.text = element_text(size = 11),
         legend.title = element_text(size = 11))
 
 pca_plot_litt_md
@@ -236,4 +238,5 @@ saveRDS(pca_litt_df_md, here::here("results/rds/pca_litt_df_md.rds"))
 saveRDS(PCAloads_litt_md, here::here("results/rds/PCAloads_litt_md.rds"))
 saveRDS(pca_litt_df, here::here("results/rds/pca_litt_df.rds"))
 saveRDS(pca_litt_md, here::here("results/rds/pca_litt_md.rds"))
+saveRDS(litter_chem_comp_barplot, here::here("results/rds/litter_chem_comp_barplot.rds"))
 ```

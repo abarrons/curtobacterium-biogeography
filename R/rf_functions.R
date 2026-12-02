@@ -353,6 +353,12 @@ run_glm_analysis <- function(df, response_var,
 #' @param sig_vars        Character vector of significant variable names.
 #' @param clim_vars       Optional extra climate variable names for rug.
 #' @param litter_vars_PC  Optional litter PC variable names for rug.
+#' @param obs_df          Optional data frame of observed values (must contain
+#'                        \code{response_var} and the predictor columns). When
+#'                        supplied, the observed response is overlaid as points
+#'                        on the PDP panels.
+#' @param response_var    Name of the response column in \code{obs_df} (required
+#'                        when \code{obs_df} is supplied).
 #' @return A list with \code{imp_plot_pdp_rf} and \code{pdp_plot_rf}.
 generate_plots <- function(imp_results_rf,
                            pdp_ci_df,
@@ -366,7 +372,9 @@ generate_plots <- function(imp_results_rf,
                            response_label,
                            sig_vars,
                            clim_vars     = NULL,
-                           litter_vars_PC = NULL) {
+                           litter_vars_PC = NULL,
+                           obs_df        = NULL,
+                           response_var  = NULL) {
 
   feature_order <- c("PC1", "PC2", "lignin", "cellulose", "hemicellulose", "crude protein", "pH")
 
@@ -423,6 +431,39 @@ generate_plots <- function(imp_results_rf,
     mutate(feature = gsub("_", " ", feature)) %>%
     mutate(feature = factor(feature, levels = feature_order))
 
+  # Optional: observed response values to overlay as points
+  obs_layer <- NULL
+  if (!is.null(obs_df)) {
+    if (is.null(response_var)) {
+      stop("`response_var` must be supplied when `obs_df` is provided.")
+    }
+    pred_cols <- intersect(c(clim_vars_PC, litter_vars), names(obs_df))
+    obs_long <- obs_df %>%
+      dplyr::select(all_of(c(response_var, pred_cols))) %>%
+      reshape2::melt(id.vars = response_var,
+                     variable.name = "feature", value.name = "value") %>%
+      dplyr::rename(obs_response = all_of(response_var)) %>%
+      mutate(
+        var_type = case_when(
+          feature %in% clim_vars_PC ~ "Climate",
+          feature %in% litter_vars  ~ "Litter chemistry",
+          TRUE                       ~ NA_character_
+        ),
+        feature = dplyr::recode(feature, PC1.clim = "PC1", PC2.clim = "PC2")
+      ) %>%
+      mutate(feature = gsub("_", " ", feature)) %>%
+      mutate(feature = factor(feature, levels = feature_order)) %>%
+      dplyr::filter(!is.na(var_type), !is.na(value), !is.na(obs_response))
+
+    obs_layer <- geom_point(
+      data        = obs_long,
+      aes(x = value, y = obs_response, color = feature),
+      inherit.aes = FALSE,
+      alpha       = 0.35,
+      size        = 1.2
+    )
+  }
+
   message("[3/3] Plotting PDPs + CIs")
   pdp_plot_ci <- pdp_ci_df %>%
     mutate(
@@ -436,6 +477,7 @@ generate_plots <- function(imp_results_rf,
     mutate(feature = gsub("_", " ", feature)) %>%
     mutate(feature = factor(feature, levels = feature_order)) %>%
     ggplot(aes(x = value, y = mean_pred, color = feature, linetype = significant)) +
+    obs_layer +
     geom_line(size = 1) +
     scale_y_continuous(labels = percent_format(scale = 100)) +
     scale_color_manual(values = allvars_pallete) +
@@ -474,6 +516,204 @@ generate_plots <- function(imp_results_rf,
     imp_plot_pdp_rf = imp_plot_pdp_rf,
     pdp_plot_rf     = pdp_plot_ci
   )
+}
+
+
+#' Run run_rf_analysis() or run_glm_analysis() over several response variables
+#'
+#' @param df            Data frame containing all responses and predictors.
+#' @param response_vars Character vector of response column names.
+#' @param predictors    Character vector of predictor column names.
+#' @param method        \code{"rf"} or \code{"glm"}.
+#' @param cache_prefix  Optional path prefix. When supplied, each response is
+#'                      cached to \code{"<cache_prefix>_<response>.rds"} via
+#'                      \code{cached()}, so an interrupted run resumes.
+#' @param ...           Passed to \code{run_rf_analysis()} / \code{run_glm_analysis()}.
+#' @return Named list (one element per response) of model outputs, with a
+#'         \code{response} column added to \code{summary_table},
+#'         \code{pdp_ci_df} and \code{imp_results_rf}.
+run_models_by_response <- function(df, response_vars, predictors,
+                                   method       = c("rf", "glm"),
+                                   cache_prefix = NULL,
+                                   ...) {
+  method     <- match.arg(method)
+  fit_fn     <- switch(method, rf = run_rf_analysis, glm = run_glm_analysis)
+  extra_args <- list(...)
+
+  res_list <- lapply(response_vars, function(resp) {
+    message("Processing response: ", resp)
+    dat  <- df %>% dplyr::select(all_of(c(resp, predictors))) %>% as.data.frame()
+    args <- c(list(df = dat, response_var = resp, predictors = predictors), extra_args)
+    res  <- if (is.null(cache_prefix)) {
+      do.call(fit_fn, args)
+    } else {
+      cached(paste0(cache_prefix, "_", resp, ".rds"), do.call(fit_fn, args))
+    }
+    res$summary_table$response  <- resp
+    res$pdp_ci_df$response      <- resp
+    res$imp_results_rf$response <- resp
+    res
+  })
+  names(res_list) <- response_vars
+  res_list
+}
+
+
+#' Importance and PDP plots for a list of single-response model outputs
+#'
+#' Companion to \code{run_models_by_response()}. Responses are shown as facet
+#' rows; each strip is annotated with the model's CV R² and model p-value
+#' (permuted CV p for RF, F-test p for GLM). Because responses can be on
+#' different scales, y (PDP) and x (importance) axes are free per response.
+#'
+#' @param res_list        Output of \code{run_models_by_response()}.
+#' @param clim_vars       Climate predictor names (e.g. PCs or MAT/MAP).
+#' @param litter_vars     Litter chemistry predictor names.
+#' @param feature_levels  Ordered, cleaned feature names (underscores -> spaces,
+#'                        \code{PC1.clim} -> \code{PC1}).
+#' @param palette         Named colour vector keyed by cleaned feature names.
+#' @param theme           ggplot2 theme object.
+#' @param response_labels Optional named vector of display labels for responses
+#'                        (default: names with a leading "CWM_" stripped).
+#' @param y_label         Y-axis title of the PDP plot.
+#' @return A list with \code{imp_plot}, \code{pdp_plot} and \code{summary}
+#'         (one row per response with CV R² and p-value).
+plot_models_by_response <- function(res_list, clim_vars, litter_vars,
+                                    feature_levels, palette, theme,
+                                    response_labels = NULL,
+                                    y_label = "Predicted CWM") {
+  clean_feature <- function(x) {
+    x <- dplyr::recode(x, PC1.clim = "PC1", PC2.clim = "PC2")
+    gsub("_", " ", x)
+  }
+  var_type_of <- function(x) {
+    factor(dplyr::case_when(x %in% clim_vars   ~ "Climate",
+                            x %in% litter_vars ~ "Litter chemistry"),
+           levels = c("Climate", "Litter chemistry"))
+  }
+  format_p <- function(p) ifelse(p < 0.001, "P < 0.001", paste0("P = ", signif(p, 2)))
+
+  resp_names <- names(res_list)
+  if (is.null(response_labels)) {
+    response_labels <- setNames(gsub("^CWM_", "", resp_names), resp_names)
+  }
+
+  summary_df <- tibble::tibble(
+    response = resp_names,
+    CV_r2    = purrr::map_dbl(res_list, "CV_r2"),
+    p_value  = purrr::map_dbl(res_list, "pval_cv"),
+    sig_vars = purrr::map_chr(res_list, ~ paste(.x$sig_vars_rfp, collapse = ", "))
+  )
+  strip_labels <- setNames(
+    paste0(response_labels[resp_names], "\nCV R\u00b2 = ",
+           round(summary_df$CV_r2, 2), ", ", format_p(summary_df$p_value)),
+    resp_names
+  )
+
+  # Importance: significant predictors only (as in the clade/subclade plots)
+  sig_lookup <- purrr::imap_dfr(res_list, ~ tibble::tibble(response = .y,
+                                                           feature  = .x$sig_vars_rfp))
+  imp_df <- dplyr::bind_rows(lapply(res_list, `[[`, "imp_results_rf")) %>%
+    dplyr::semi_join(sig_lookup, by = c("response", "feature")) %>%
+    dplyr::mutate(feature  = factor(clean_feature(feature), levels = feature_levels),
+                  response = factor(response, levels = resp_names))
+
+  imp_plot <- ggplot(imp_df, aes(x = importance, y = feature, color = feature)) +
+    # keeps a facet for every response, even with no significant predictors
+    geom_blank(data = tibble::tibble(response = factor(resp_names, levels = resp_names)),
+               inherit.aes = FALSE) +
+    geom_errorbarh(aes(xmin = importance.05, xmax = importance.95),
+                   height = 0, linewidth = 1.5) +
+    geom_point(size = 2.5) +
+    scale_color_manual(values = palette, guide = "none") +
+    scale_y_discrete(limits = rev(feature_levels), drop = FALSE) +
+    facet_wrap(~ response, ncol = 2, scales = "free_x", drop = FALSE,
+               labeller = labeller(response = strip_labels)) +
+    labs(x = "Importance (\u0394 RMSE, response units)", y = NULL) +
+    theme +
+    theme(strip.text         = element_text(size = 8),
+          panel.grid.major.x = element_line(colour = "grey90"),
+          panel.border       = element_rect(colour = "grey90", fill = NA, linewidth = 0.5))
+
+  # PDPs with bootstrap CIs
+  pdp_df <- dplyr::bind_rows(lapply(res_list, `[[`, "pdp_ci_df")) %>%
+    dplyr::mutate(var_type = var_type_of(feature),
+                  feature  = factor(clean_feature(feature), levels = feature_levels),
+                  response = factor(response, levels = resp_names))
+
+  rug_df <- res_list[[1]]$rug %>%
+    tidyr::pivot_longer(everything(), names_to = "feature", values_to = "value") %>%
+    dplyr::mutate(var_type = var_type_of(feature),
+                  feature  = factor(clean_feature(feature), levels = feature_levels))
+
+  pdp_plot <- ggplot(pdp_df, aes(x = value, y = mean_pred)) +
+    geom_ribbon(aes(ymin = ci_lower, ymax = ci_upper, fill = feature), alpha = 0.2) +
+    geom_line(aes(color = feature, linetype = significant), linewidth = 1) +
+    geom_rug(data = rug_df, aes(x = value), sides = "b",
+             inherit.aes = FALSE, alpha = 0.3) +
+    scale_color_manual(values = palette, guide = "none") +
+    scale_fill_manual(values = palette, guide = "none") +
+    scale_linetype_manual(name   = NULL,
+                          values = c("TRUE" = "solid", "FALSE" = "longdash"),
+                          labels = c("TRUE" = "P < 0.05", "FALSE" = "P > 0.05")) +
+    scale_x_continuous(n.breaks = 4) +
+    ggh4x::facet_nested(response ~ var_type + feature, scales = "free",
+                        labeller = labeller(response = strip_labels,
+                                            feature  = label_wrap_gen(8))) +
+    labs(x = "Variable value", y = y_label) +
+    theme +
+    theme(strip.background   = element_rect(fill = NA, colour = "black"),
+          strip.text         = element_text(size = 8),
+          strip.text.y       = element_text(size = 7, angle = 0, hjust = 0),
+          axis.text          = element_text(size = 7),
+          panel.grid.major.y = element_line(colour = "grey90"),
+          legend.position    = "bottom",
+          legend.key.width   = unit(1.5, "cm"))
+
+  list(imp_plot = imp_plot, pdp_plot = pdp_plot, summary = summary_df)
+}
+
+
+#' Long-format observed data for subclade-level PDP overlays
+#'
+#' Melts an observed data frame (with \code{Subclade}, the response, and the
+#' predictor columns) to long form, applying the same feature cleaning,
+#' recoding, and factoring used by the subclade PDP plots so the observed
+#' points can be overlaid with \code{geom_point()}.
+#'
+#' @param obs_df         Data frame with a \code{Subclade} column, the
+#'                       \code{response_var} column, and the predictor columns.
+#' @param response_var   Name of the response column (character).
+#' @param clim_vars_PC   Climate PC predictor names.
+#' @param litter_vars    Litter chemistry predictor names.
+#' @param feature_levels Ordered factor levels for the cleaned feature names.
+#' @return A long data frame with columns \code{Subclade}, \code{Clade},
+#'         \code{obs_response}, \code{feature}, \code{value}, and \code{var_type}.
+build_subclade_obs_long <- function(obs_df, response_var,
+                                    clim_vars_PC, litter_vars,
+                                    feature_levels) {
+  pred_cols <- intersect(c(clim_vars_PC, litter_vars), names(obs_df))
+  obs_df %>%
+    dplyr::select(all_of(c("Subclade", response_var, pred_cols))) %>%
+    reshape2::melt(id.vars = c("Subclade", response_var),
+                   variable.name = "feature", value.name = "value") %>%
+    dplyr::rename(obs_response = all_of(response_var)) %>%
+    mutate(
+      # Clade = subclade ID stripped of its trailing uppercase suffix (e.g. IIIA -> III)
+      Clade = gsub("[^IV]+$", "", Subclade),
+      var_type = case_when(
+        feature %in% clim_vars_PC ~ "Climate",
+        feature %in% litter_vars  ~ "Litter chemistry",
+        TRUE                       ~ NA_character_
+      ),
+      var_type = factor(var_type, levels = c("Climate", "Litter chemistry"))
+    ) %>%
+    # Clean then recode in separate mutate() calls: reassigning `feature` twice
+    # within one mutate() silently turns the recode into a no-op.
+    mutate(feature = gsub("[_.]", " ", feature)) %>%
+    mutate(feature = dplyr::recode(feature, `PC1 clim` = "PC1", `PC2 clim` = "PC2")) %>%
+    mutate(feature = factor(feature, levels = feature_levels)) %>%
+    dplyr::filter(!is.na(var_type), !is.na(value), !is.na(obs_response))
 }
 
 
