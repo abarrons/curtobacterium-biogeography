@@ -1,6 +1,6 @@
 ### Curto core gene analysis for DB ####
 library(tidyverse)
-setwd("~/SyncFolder/CA_curto/curto_core_genesDB/")
+setwd(here::here("projects", "curto_core_genesDB"))
 
 ## read in summary table
 sumtab <- read.table("final_summary_table.txt", header = T, sep = "\t")

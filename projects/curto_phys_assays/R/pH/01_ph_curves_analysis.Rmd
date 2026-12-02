@@ -544,7 +544,7 @@ if ("date" %in% names(all.data)) {
 ```{r number of assays summary and ANOVAS, message=FALSE, warning=FALSE, echo=FALSE, fig.height=18, fig.width=12}
 
 ## Let's get the metadata info for each strain. For that we need to read in the master metadata table.
-master_md <- read.table(here("data/shared/master_md_all_sequenced_Isolates_with_extendedMD.txt"), header = T, sep = "\t")
+master_md <- read.table(here("..", "..", "shared", "data", "master_md_all_sequenced_Isolates_with_extendedMD.txt"), header = T, sep = "\t")
 
 master_md <- master_md %>% select(genomeID, Name, clade, subclade)
 
@@ -563,7 +563,7 @@ all.data$strain.date.rep<-c(paste(all.data$strain, all.data$date, all.data$repli
 all.data$date <- as.Date(all.data$date)
 
 #now let's match the clade colors to the metadata
-clade_colors <- read.table(here("data/shared/clade_colors.txt"), header = T, sep = "\t", comment.char = "")
+clade_colors <- read.table(here("..", "..", "shared", "data", "clade_colors.txt"), header = T, sep = "\t", comment.char = "")
 all.data$clade_color <- clade_colors$color[match(all.data$clade, clade_colors$variable)]
 all.data$subclade_color <- clade_colors$color[match(all.data$subclade, clade_colors$variable)]
 
@@ -1393,6 +1393,15 @@ random_avg_k <- random_data |>
   group_by(subclade, pH) |>
   summarise(avg_k = mean(k_mean)) |>
   mutate(avg_k = if_else(pH %in% c(9.8, 10.1) & avg_k > 0.00001, 0, avg_k))
+
+# Strain x pH mean growth/yield, filtered as for the publication curves
+# (pH_curve_avg_subclades_K); read by 11_traits.Rmd in mg/
+random_data |>
+  filter(!strain %in% strains_to_filter, clade != "UND", !is.na(subclade)) |>
+  mutate(k_mean = if_else(pH %in% c(9.8, 10.1) & k_mean > 0.00001, 0, k_mean)) |>
+  ungroup() |>
+  write.table(here("output/pH/pH_curve_strain_means.tsv"),
+              sep = "\t", quote = FALSE, row.names = FALSE)
 
 
 ```

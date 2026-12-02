@@ -5,9 +5,11 @@ isolates: **pH**, **temperature**, and **biofilm**. From the committed input dat
 the scripts here regenerate every figure, table, and report; no generated output is
 tracked in the repository.
 
-Open `curto_phys_assays.Rproj` in RStudio before running anything. All paths are
-resolved with the [`here`](https://here.r-lib.org) package relative to the project
-root, so the pipeline runs unchanged on a fresh clone.
+Open `projects/curto_phys_assays/curto_phys_assays.Rproj` in RStudio before
+running anything. Project-local paths are resolved with the
+[`here`](https://here.r-lib.org) package relative to this project root. Shared
+strain metadata and color mappings are stored once in the repository-level
+`shared/data/` directory.
 
 ## Repository layout
 
@@ -17,7 +19,7 @@ curto_phys_assays/
 │   ├── pH/                   # GC_values_pHassay.*.txt (per-run growth values) + buffer recipes
 │   ├── temp/                 # GC_values_Temp_assay.*.txt + plate maps
 │   ├── biofilm/              # biofilmassay.xlsx (raw plate reads)
-│   └── shared/               # cross-assay metadata: master metadata, clade colors, fastANI output
+│   └── shared/               # assay-specific fastANI inputs
 ├── R/
 │   ├── pH/
 │   │   ├── 01_ph_curves_analysis.Rmd     # main pH analysis
@@ -43,6 +45,9 @@ curto_phys_assays/
 └── README.md
 ```
 
+Cross-project metadata is at `../../shared/data/` relative to this project
+directory; it is not duplicated under `data/`.
+
 Scripts are numbered in run order within each folder. Every script creates its own
 output subdirectories under `output/` (git-ignored) with
 `dir.create(here("output/..."), recursive = TRUE, showWarnings = FALSE)`.
@@ -59,8 +64,8 @@ metadata needed to interpret them — not the bulky raw plate-reader files.
 | `data/temp/GC_values_Temp_assay.*.txt` | 4 per-run growth-value tables | pipeline input |
 | `data/temp/plate_map_*.txt`, `*_PLATE_layout.txt` | plate layouts | provenance |
 | `data/biofilm/biofilmassay.xlsx` | crystal-violet biofilm reads | pipeline input |
-| `data/shared/master_md_all_sequenced_Isolates_with_extendedMD.txt` | strain metadata (clade/subclade) | shared input |
-| `data/shared/clade_colors.txt` | clade/subclade color map | shared input |
+| `../../shared/data/master_md_all_sequenced_Isolates_with_extendedMD.txt` | strain metadata (clade/subclade) | repository-level shared input |
+| `../../shared/data/clade_colors.txt` | clade/subclade color map | repository-level shared input |
 | `data/shared/fastANI.out`, `fastANI.out.matrix` | genome ANI distances | shared input (temp only) |
 
 **Raw plate-reader exports are not distributed.** The scripts in each `provenance/`
@@ -90,7 +95,7 @@ assays in this order:
 flowchart LR
     A[data/pH] --> P[R/pH/01_ph_curves_analysis.Rmd] --> Pr[output/rds + output/pH tables]
     B[data/temp] --> T[R/temp/01_temp_performance_curves.Rmd]
-    S[data/shared] --> T
+    S[../../shared/data + data/shared fastANI] --> T
     Pr --> T
     C[data/biofilm] --> BF[R/biofilm/01_biofilm.Rmd]
     P --> SUM[R/shared/01_strain_assay_summary.Rmd]
@@ -99,11 +104,11 @@ flowchart LR
 ```
 
 1. **pH** — knit `R/pH/01_ph_curves_analysis.Rmd`.
-   Reads `data/pH/GC_values_pHassay.*.txt` + `data/shared/`; writes figures to
+   Reads `data/pH/GC_values_pHassay.*.txt` + `../../shared/data/`; writes figures to
    `output/pH/`, tables (`curve_params.tsv`, `pH_strain_table.txt`, …) to `output/pH/`,
    and two serialized plots to `output/rds/` that the temperature step consumes.
 2. **temperature** — knit `R/temp/01_temp_performance_curves.Rmd`.
-   Reads `data/temp/GC_values_Temp_assay.*.txt`, `data/shared/` (incl. fastANI), and the
+   Reads `data/temp/GC_values_Temp_assay.*.txt`, `../../shared/data/`, `data/shared/` (fastANI), and the
    pH `.rds` files from `output/rds/`; writes to `output/temp/`. **Run step 1 first.**
 3. **biofilm** — knit `R/biofilm/01_biofilm.Rmd` (independent of pH/temp).
    Reads `data/biofilm/biofilmassay.xlsx`; writes to `output/biofilm/`.
@@ -165,7 +170,7 @@ The shared per-date workflow is:
    `r = k = 0` when `k < 0.086`, and cap `k` at the observed `max.OD` when `k > 1`.
 6. **QC plots**: observed vs. predicted OD per strain × temperature, and temperature
    performance curves (reaction norms) for growth rate `r` and carrying capacity `k`,
-   colored by subclade (metadata joined from `data/shared/`).
+   colored by subclade (metadata joined from `../../shared/data/`).
 7. **Export** the stacked per-temperature parameter table (tagged with `date`) to
    `data/temp/GC_values_Temp_assay.<date>.txt` — the naming the main temperature step
    picks up by pattern.

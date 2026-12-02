@@ -1,8 +1,10 @@
 ---
-title: "11 — Traits — CWM and RLQ"
+title: "11 — Traits — CWM"
 output: html_document
 editor_options:
   chunk_output_type: console
+  markdown: 
+    wrap: 72
 ---
 
 ```{r setup, include=FALSE}
@@ -14,86 +16,33 @@ set.seed(711)
 ```{r load-packages, message=FALSE, warning=FALSE}
 library(here)
 library(tidyverse)
-library(ade4)
-library(vegan)
 library(ggpubr)
-library(scales)
-library(iml)
-library(randomForest)
-library(rfPermute)
-library(A3)
 library(ggh4x)
-library(reshape2)
+# Needed for `/` and `+` between ggplots (combined figures)
+library(patchwork)
 ```
 
 ```{r load-globals, message=FALSE, warning=FALSE}
 source(here::here("R/colors_themes.R"))
-source(here::here("R/rf_functions.R"))
 source(here::here("R/utils.R"))
 ```
 
 ```{r load-rds, message=FALSE, warning=FALSE}
-mg_rar <- readRDS(here::here("results/rds/mg_rar.rds"))
-count_summary <- readRDS(here::here("results/rds/count_summary.rds"))
-metadata <- readRDS(here::here("results/rds/metadata_final.rds"))
-curto_divdf <- readRDS(here::here("results/rds/curto_divdf.rds"))
-subclades_rar_otutab <- readRDS(here::here("results/rds/subclades_rar_otutab.rds"))
+master_md <- readRDS(here::here("results/rds/master_md.rds"))
+subclades_Ab_md <- readRDS(here::here("results/rds/subclades_Ab_md.rds"))
 ```
 
-####### RF summaries
+#### Subclade trait summaries
 
-```{r rf-summaries}
+```{r subclade-traits, message=FALSE, warning=FALSE}
+temp_params <- read.table(here::here("projects", "curto_phys_assays", "output", "temp",
+                                     "temp_curve_params_table.txt"), header = T)
 
-#Add response column to summary tables
-curto_ra_res$summary_table <- curto_ra_res$summary_table |>
-  mutate(response = "relative abundance",
-         tax_level = "Genus")
+pH_params <- read.table(here::here("projects", "curto_phys_assays", "output", "pH",
+                                   "curve_params.tsv"), header = T)
 
-shannon_res$summary_table <- shannon_res$summary_table |>
-  mutate(response = "Shannon",
-         tax_level = "Genus")
- 
-all_summaries <- all_summaries |>
-  mutate(response = paste(Clade,  "relative abundance", sep = " "),
-       tax_level = "Clade") |>
-  dplyr::select(-Clade)
-
-all_summaries_sub <- all_summaries_sub |>
-  mutate(response = paste(Subclade,  "relative abundance", sep = " "),
-       tax_level = "Subclade") |>
-  dplyr::select(-Subclade)
-
-RF_summaries <- bind_rows(curto_ra_res$summary_table,
-                          shannon_res$summary_table,
-                          all_summaries,
-                          all_summaries_sub) |>
-  pivot_wider(
-    id_cols     = c(response, tax_level),
-    names_from  = Metric,
-    values_from = Value
-  )
-
-write.table(RF_summaries, file = here::here("plots/RF_validation_summaries.csv"), quote = F, row.names = F, col.names = T, sep = ",")
-
-mean(as.numeric(RF_summaries$`10-fold CV R²`))
-
-
-```
-
-#### Weighted abundace means vs trait optimums
-
-
-```{r weighted-abundance-traits, message=FALSE, warning=FALSE, results='hold', echo=FALSE, fig.width=25, fig.height=20}
-
-temp_params <- read.table("~/SyncFolder/CA_curto/phys_assays/temp/processed_data/tables/temp_curve_params_table.txt", header = T)
-
-pH_params <- read.table("~/SyncFolder/CA_curto/phys_assays/pH/analysis/processed_data/curve_params.tsv", header = T)
-
-biofilm <- read.table("~/SyncFolder/CA_curto/phys_assays/biofilm/processed_data/biofilm_avg_data.txt", header = T)
-
-
-
-
+biofilm <- read.table(here::here("projects", "curto_phys_assays", "output", "biofilm",
+                                 "biofilm_avg_data.txt"), header = T)
 
 boot_ci <- function(x, R = 2000) {
   x <- x[is.finite(x)]
@@ -120,16 +69,7 @@ traits_subclade <- temp_params %>%
   ) %>%
   tidyr::unnest_wider(topt_ci, names_sep = "_")
 
-
-aw_env <- subclades_Ab_md %>%
-  group_by(Subclade) %>%
-  reframe(
-    MAT_aw = weighted.mean(MAT, w = Abundance, na.rm = TRUE),
-    PC2_aw = weighted.mean(PC2.clim, w = Abundance, na.rm=TRUE),
-    pH_aw  = weighted.mean(pH, w = Abundance, na.rm=TRUE),
-    prev_n = n_distinct(Row.names),
-    tot_abund = sum(Abundance, na.rm=TRUE))
-
+write.csv(traits_subclade, here::here("tables/tpc_curves.csv"), row.names = F, col.names = T, quote = F)
 
 pH_traits_subclade <- pH_params %>%
   dplyr::left_join(
@@ -171,126 +111,6 @@ biofilm_subclade <- biofilm %>%
   ) %>%
   tidyr::unnest_wider(biofilm_ci, names_sep = "_") |>
   tidyr::unnest_wider(log_biofilm_ci, names_sep = "_")
-
-
-# 6) merge for Panel B
-df <- traits_subclade %>% inner_join(aw_env, by= c("subclade" = "Subclade"))
-
-# plot (Topt vs PC2_aw)
-
-
-df |> filter(subclade %in% c("IC", "IIG", "IIIA", "IVB")) |> 
-ggplot(aes(topt_est, PC2_aw)) +
-  #geom_point(aes(size=prev_n), alpha=.85) +
-  #geom_errorbarh(aes(xmin=topt_ci_lo, xmax=topt_ci_hi), height=0) +
-  geom_smooth(method="lm", se=TRUE) +
-  ggrepel::geom_text_repel(aes(label=subclade), size=3) +
-  labs(x="Subclade Topt (°C; median ± 95% CI)",
-       y="Abundance-weighted climate PC2"#,
-       #size="# sites"
-       ) +
-  theme_minimal()
-
-
-df |> filter(subclade %in% c("IC", "IIG", "IIIA", "IVB")) |> 
-ggplot(aes(topt_est, MAT_aw)) +
-  #geom_point(aes(size=prev_n), alpha=.85) +
-  #geom_errorbarh(aes(xmin=topt_ci_lo, xmax=topt_ci_hi), height=0) +
-  geom_smooth(method="lm", se=TRUE) +
-  ggrepel::geom_text_repel(aes(label=subclade), size=3) +
-  labs(x="Subclade Topt (°C; median ± 95% CI)",
-       y="Abundance-weighted MAT"#,
-       #size="# sites"
-       ) +
-  theme_minimal()
-
-summary(lm(MAT_aw ~ topt_est, data=df #|> filter(subclade %in% c("IC", "IIG", "IIIA", "IVB"))
-           ,
-           weights=prev_n))
-
-
-
-
-
-# join env + abund + traits
-df2 <- subclades_Ab_md %>%
-  inner_join(traits_subclade %>% 
-               dplyr::select(subclade, topt_est, breadth_est),
-             by = c("Subclade" = "subclade")) %>%
-  # optional: drop near-zero noise
-  filter(Abundance >= 0.005) %>%           # e.g., keep ≥0.5% within-Curto
-  mutate(
-    # temperature mismatch in °C, then z-scale for comparability
-    deltaT      = abs(MAT - topt_est),
-    z_deltaT    = scale(deltaT)[,1],
-    z_Tbreadth  = scale(breadth_est)[,1],
-    # logit-transform the proportion (avoid 0/1 with epsilon)
-    rel_abund_clip = pmin(pmax(Abundance, 1e-6), 1 - 1e-6),
-    logit_abund = qlogis(rel_abund_clip)
-  )
-
-
-library(lme4)
-# Env-only baseline (you can keep it for comparison)
-mod_env <- lmer(logit_abund ~ scale(MAT) + pH + cellulose + hemicellulose + lignin + crude_protein +
-                  (1|Row.names) + (1|Subclade), data = df2)
-
-# Env + mismatch (+ breadth as moderator)
-mod_mismatch <- lmer(logit_abund ~ scale(MAT) + pH + cellulose + hemicellulose + lignin + crude_protein +
-                       z_deltaT * z_Tbreadth +            # key terms
-                       (1|Row.names) + (1|Subclade),
-                     data = df2)
-
-summary(mod_mismatch)
-anova(mod_env, mod_mismatch) 
-
-
-library(visreg)
-visreg(mod_mismatch, "z_deltaT", gg = TRUE, rug = TRUE, overlay = TRUE) +
-  labs(x = "Thermal mismatch (z)", y = "Partial effect on logit-abundance") +
-  theme_classic()
-
-
-
-# Helper: medians of covariates (set to typical conditions for prediction)
-covars <- df2 %>%
-  dplyr::summarise(across(c(MAT, pH, cellulose, hemicellulose, lignin, crude_protein),
-                   ~median(.x, na.rm=TRUE)))
-
-# A grid of deltaT and breadth levels (use quantiles of observed breadth)
-brk <- quantile(df2$z_Tbreadth, probs = c(.15,.50,.85), na.rm=TRUE)
-nd  <- expand.grid(
-  z_deltaT    = seq(-2, 2, length.out = 200),
-  z_Tbreadth  = as.numeric(brk)
-)
-nd$breadth_lab <- factor(nd$z_Tbreadth,
-                         labels = c("Narrow breadth","Typical","Broad breadth"))
-
-# Add covariates at their typical values
-nd <- cbind(nd,
-            MAT = covars$MAT,
-            pH  = covars$pH,
-            cellulose = covars$cellulose,
-            hemicellulose = covars$hemicellulose,
-            lignin = covars$lignin,
-            crude_protein = covars$crude_protein)
-
-# Population-level predictions (exclude random effects)
-pr <- predict(mod_mismatch, newdata = nd, re.form = NA, se.fit = TRUE)
-nd$fit_logit <- pr$fit
-nd$se        <- pr$se.fit
-nd$fit       <- plogis(nd$fit_logit)             # back-transform
-nd$lwr       <- plogis(nd$fit_logit - 1.96*nd$se)
-nd$upr       <- plogis(nd$fit_logit + 1.96*nd$se)
-
-ggplot(nd, aes(z_deltaT, fit, color = breadth_lab, fill = breadth_lab)) +
-  geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.15, color = NA) +
-  geom_line(size = 1) +
-  labs(x = "Thermal mismatch (z-scaled |MAT − Topt|)",
-       y = "Predicted subclade relative abundance",
-       color = "Thermal breadth", fill = "Thermal breadth") +
-  theme_classic()
-
 ```
 
 ### Community weighted means
@@ -324,6 +144,12 @@ cwm_subclade <- subclades_Ab_md %>%
   ungroup() |>
   filter(trait_coverage >= 0.8)
 
+# Per-sample environmental covariates joined back onto the CWM tables
+site_vars <- c("pH", "MAT", "MAP", "P Seas", "P WarmQ", "T Iso", "T Diurn",
+               "T MinColdMo", "T DryQ", "P DryMo",
+               "crude_protein", "cellulose", "hemicellulose", "lignin",
+               "PC1.clim", "PC2.clim", "PC1.litt", "PC2.litt")
+
 cwm_grass <- cwm_subclade |>
   dplyr::rename(sampleID = Row.names) |>
   filter(Litter_type == "G") |> 
@@ -346,7 +172,7 @@ cwm_grass <- cwm_subclade |>
     trait_coverage  = trait_coverage[1]) |>
   ungroup() |>
   left_join(cwm_subclade |>
-              dplyr::select(c(1:11,14:21)) |>
+              dplyr::select(Row.names, all_of(site_vars)) |>
               distinct(Row.names, .keep_all = T),
             by = c("sampleID" = "Row.names"))
 
@@ -371,7 +197,7 @@ cwm_all <- cwm_subclade |>
     trait_coverage  = trait_coverage[1]) |>
   ungroup() |>
   left_join(cwm_subclade |>
-              dplyr::select(c(1:11,14:21)) |>
+              dplyr::select(Row.names, all_of(site_vars)) |>
               distinct(Row.names, .keep_all = T),
             by = c("sampleID" = "Row.names"))
 
@@ -396,8 +222,9 @@ print(cwm_grass_PC2_plot)
 
 summary(lm(CWM_Topt ~ PC2.clim, data = cwm_grass)) 
 
-exp_vars <- c("MAT", "PC2.clim", "T.Iso", "T.Diurn", "PC1.clim")
-resp_vars <- colnames(cwm_all[,c(2:5,14,15)])
+exp_vars <- c("MAT", "PC2.clim", "T Iso", "T Diurn", "PC1.clim")
+resp_vars <- c("CWM_Topt", "CWM_Tbreadth", "CWM_ctmax", "CWM_ctmin",
+               "CWM_biofilm", "CWM_log_biofilm")
 
 
 
@@ -422,10 +249,11 @@ cwm_plots <- function(df, exp_vars, resp_vars, print_plots = TRUE) {
 
       if (print_plots) print(p)
 
-      fml <- as.formula(paste(y, "~", x))
+      # Backticks: some climate columns have spaces (e.g. "T Iso")
+      fml <- as.formula(paste0("`", y, "` ~ `", x, "`"))
       m <- lm(fml, data = df)
 
-      stats[[k]] <- tidy(m) |>
+      stats[[k]] <- broom::tidy(m) |>
         mutate(response = y, predictor = x,
                r.squared = summary(m)$r.squared,
                adj.r.squared = summary(m)$adj.r.squared)
@@ -544,31 +372,38 @@ sig_out <- plot_sig_cwms(df = cwm_all,
                          alpha = 0.05,
                          print_plots = TRUE)
 
-sig_out$plots
+# Figures below are data-driven: sig_out only holds fits with raw p < 0.05,
+# so each figure is skipped when its fit(s) don't qualify
+if (length(sig_out$plots) > 0) {
+  CWM_all_sig_plot <- ggarrange(plotlist = sig_out$plots, ncol = 1)
+  print(CWM_all_sig_plot)
+  ggsave(filename = here::here("plots/linear_regression/CWM_all_sig.png"),
+         plot = CWM_all_sig_plot,
+         width =  18,
+         height = 12 * length(sig_out$plots),
+         units = "cm",
+         dpi = 320,
+         bg = "white")
+} else {
+  message("No climate CWM fit with p < 0.05: CWM_all_sig.png not saved")
+}
 
-ggarrange(sig_out$plots$`CWM_Topt ~ MAT`,
-          sig_out$plots$`CWM_ctmax ~ MAT`,
-          nrow = 2)
-ggsave(filename = here::here("plots/linear_regression/CWM_all_sig.png"),
-       width =  18,
-       height = 24,
-       units = "cm",
-       dpi = 320,
-       bg = "white")
-
-
-CWM_topt_MAT_plot <- sig_out$plots$`CWM_Topt ~ MAT` +
-  ylab("Optimal Temperature CWM") +
-  xlab("MAT (ºC)")
-
-CWM_topt_MAT_plot
-
-ggsave(filename = here::here("plots/linear_regression/CWM_Topt_MAT.png"),
-       width =  120,
-       height = 80,
-       units = "mm",
-       dpi = 320,
-       bg = "white")
+CWM_topt_MAT_plot <- sig_out$plots$`CWM_Topt ~ MAT`
+if (!is.null(CWM_topt_MAT_plot)) {
+  CWM_topt_MAT_plot <- CWM_topt_MAT_plot +
+    ylab("Optimal Temperature CWM") +
+    xlab("MAT (ºC)")
+  print(CWM_topt_MAT_plot)
+  ggsave(filename = here::here("plots/linear_regression/CWM_Topt_MAT.png"),
+         plot = CWM_topt_MAT_plot,
+         width =  120,
+         height = 80,
+         units = "mm",
+         dpi = 320,
+         bg = "white")
+} else {
+  message("CWM_Topt ~ MAT not significant: CWM_Topt_MAT.png not saved")
+}
 
 #### litter vars ####
 
@@ -632,398 +467,1850 @@ sig_out_litt <- plot_sig_cwms(df = cwm_all,
                          alpha = 0.05,
                          print_plots = TRUE)
 
-sig_out_litt$plots
+if (length(sig_out_litt$plots) > 0) {
+  CWM_all_litt_sig_plot <- ggpubr::ggarrange(plotlist = sig_out_litt$plots, ncol = 5, nrow = 5)
+  print(CWM_all_litt_sig_plot)
+  ggsave(filename = here::here("plots/linear_regression/CWM_all_litt_sig.png"),
+         plot = CWM_all_litt_sig_plot,
+         width =  24,
+         height = 28,
+         units = "cm",
+         dpi = 320,
+         bg = "white")
+} else {
+  message("No litter CWM fit with p < 0.05: CWM_all_litt_sig.png not saved")
+}
 
+CWM_pHopt_k_ligning_plot <- sig_out_litt$plots$`CWM_pHopt_k ~ lignin`
+if (!is.null(CWM_pHopt_k_ligning_plot)) {
+  CWM_pHopt_k_ligning_plot <- CWM_pHopt_k_ligning_plot +
+    labs(x = "Lignin (% of dry weight)",
+         y = "Optimal pH CWM")
+  print(CWM_pHopt_k_ligning_plot)
+  ggsave(filename = here::here("plots/linear_regression/CWM_pHopt_k_lignin.png"),
+         plot = CWM_pHopt_k_ligning_plot,
+         width =  120,
+         height = 80,
+         units = "mm",
+         dpi = 320,
+         bg = "white")
+} else {
+  message("CWM_pHopt_k ~ lignin not significant: CWM_pHopt_k_lignin.png not saved")
+}
 
-ggpubr::ggarrange(plotlist = sig_out_litt$plots, ncol = 5, nrow = 5)
+# Two-panel figure (Topt ~ MAT above pHopt_k ~ lignin), only when both fits are significant
+if (!is.null(CWM_topt_MAT_plot) && !is.null(CWM_pHopt_k_ligning_plot)) {
+  CWM_topt_pHopt_plot <- ggarrange(CWM_topt_MAT_plot,
+                                   CWM_pHopt_k_ligning_plot,
+                                   nrow = 2,
+                                   labels = "AUTO")
+  print(CWM_topt_pHopt_plot)
+  ggsave(filename = here::here("plots/linear_regression/CWM_Topt_pHopt_MAT_lignin.png"),
+         plot = CWM_topt_pHopt_plot,
+         width =  120,
+         height = 160,
+         units = "mm",
+         dpi = 320,
+         bg = "white")
 
-ggsave(filename = here::here("plots/linear_regression/CWM_all_litt_sig.png"),
-       width =  24,
-       height = 28,
-       units = "cm",
-       dpi = 320,
-       bg = "white")
+  # Same figure without the p / adj. R2 annotation (layer 3 = annotate())
+  CWM_topt_MAT_plot_clean <- CWM_topt_MAT_plot
+  CWM_topt_MAT_plot_clean$layers[[3]] <- NULL
 
+  CWM_pHopt_k_ligning_plot_clean <- CWM_pHopt_k_ligning_plot
+  CWM_pHopt_k_ligning_plot_clean$layers[[3]] <- NULL
 
-CWM_pHopt_k_ligning_plot <- sig_out_litt$plots$`CWM_pHopt_k ~ lignin` +
-  labs(x = "Lignin (% of dry weight)",
-       y = "Optimal pH CWM")
-
-CWM_pHopt_k_ligning_plot
-
-ggsave(filename = here::here("plots/linear_regression/CWM_pHopt_k_lignin.png"),
-       width =  120,
-       height = 80,
-       units = "mm",
-       dpi = 320,
-       bg = "white")
-
-
-ggarrange(CWM_topt_MAT_plot,
-          CWM_pHopt_k_ligning_plot,
-          nrow = 2,
-          labels = "AUTO")
-
-ggsave(filename = here::here("plots/linear_regression/CWM_Topt_pHopt_MAT_lignin.png"),
-       width =  120,
-       height = 160,
-       units = "mm",
-       dpi = 320,
-       bg = "white")
-
-CWM_topt_MAT_plot_clean <- CWM_topt_MAT_plot
-CWM_topt_MAT_plot_clean$layers[[3]] <- NULL
-
-CWM_pHopt_k_ligning_plot_clean <- CWM_pHopt_k_ligning_plot
-CWM_pHopt_k_ligning_plot_clean$layers[[3]] <- NULL
-
-ggarrange(CWM_topt_MAT_plot_clean,
-          CWM_pHopt_k_ligning_plot_clean,
-          nrow = 2,
-          labels = "AUTO")
-
-ggsave(filename = here::here("plots/linear_regression/CWM_Topt_pHopt_MAT_lignin_noAnnotations.png"),
-       width =  120,
-       height = 160,
-       units = "mm",
-       dpi = 320,
-       bg = "white")
+  CWM_topt_pHopt_plot_clean <- ggarrange(CWM_topt_MAT_plot_clean,
+                                         CWM_pHopt_k_ligning_plot_clean,
+                                         nrow = 2,
+                                         labels = "AUTO")
+  print(CWM_topt_pHopt_plot_clean)
+  ggsave(filename = here::here("plots/linear_regression/CWM_Topt_pHopt_MAT_lignin_noAnnotations.png"),
+         plot = CWM_topt_pHopt_plot_clean,
+         width =  120,
+         height = 160,
+         units = "mm",
+         dpi = 320,
+         bg = "white")
+} else {
+  message("Topt ~ MAT and/or pHopt_k ~ lignin not significant: combined figures not saved")
+}
 
 
 GGally::ggpairs(cwm_grass, columns = c(exp_vars, resp_vars))
 ```
 
-#### CWM ~ environment: Random Forest and GLM
+## Trait–environment analysis (max test)
 
-Same workflow as `10_pdp.Rmd` (`run_rf_analysis()` / `run_glm_analysis()`), with
-each community-weighted mean as the response. Thermal CWMs (Topt, ctmax) are
-modelled against climate only: first the two climate PCs, then all 19 bioclim
-variables. pH CWMs (pHopt_k, pHmax_k) are modelled against litter chemistry only.
-Each response × model is cached separately in `cache/cwm_*`, so the (slow) RF
-runs resume if interrupted.
+Traits are fixed per subclade, so CWM–environment regressions have
+inflated type I error: CWMs track the environment whenever composition
+does, even for random traits (Peres-Neto, Dray & ter Braak 2017; Zelený
+2018). Every CWM test below is therefore a max test: a site-side p-value
+(`p_row`) and a subclade-side p-value (`p_col`, traits permuted across
+subclades), reporting `p_max = max(p_row, p_col)`. Climate is measured
+per site, so climate tests use site means (n = 30), never the 80 samples
+as independent replicates. With 14 trait-covered subclades power is
+limited: non-significant results are inconclusive, not evidence of no
+relationship.
 
-Caveats: the 80 samples come from 30 distinct climate sites, so climate effects
-rest on ~30 independent values. The 19 bioclim variables are rank-deficient
-(T Range = T MaxWarmMo − T MinColdMo) and highly collinear, so GLM coefficients
-and RF importances/p-values for that set are not individually interpretable.
+```{r te-setup, message=FALSE, warning=FALSE}
+library(lme4)
+library(lmerTest)
+library(knitr)
 
-```{r cwm-models-setup, include=FALSE}
-cwm_thermal_vars <- c("CWM_Topt", "CWM_ctmax")
-cwm_pH_vars      <- c("CWM_pHopt_k", "CWM_pHmax_k")
+# One seed for the whole section; all permutation indices are drawn from it
+set.seed(4817)
+te_nperm <- 9999
 
-cwm_litter_vars <- c("lignin", "cellulose", "hemicellulose", "crude_protein", "pH")
-cwm_clim_PC     <- c("PC1.clim", "PC2.clim")
-# BIO1-BIO19 order; underscored so names are syntactic in model formulas
-cwm_bioclim19   <- c("MAT", "T_Diurn", "T_Iso", "T_Seas", "T_MaxWarmMo", "T_MinColdMo",
-                     "T_Range", "T_WetQ", "T_DryQ", "T_WarmQ", "T_ColdQ", "MAP",
-                     "P_WetMo", "P_DryMo", "P_Seas", "P_WetQ", "P_DryQ", "P_WarmQ", "P_ColdQ")
+# Okabe-Ito (colour-blind safe) and a shared theme for this section
+te_okabe <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9")
+te_theme <- theme_bw(base_size = 10) +
+  theme(panel.grid.minor = element_blank(),
+        strip.background = element_rect(fill = "grey95", colour = "grey60"))
 
-# CWMs + all predictors (cwm_all only carries 9 of the 19 bioclim variables)
-cwm_model_df <- cwm_all |>
-  dplyr::select(sampleID, starts_with("CWM_"), all_of(c(cwm_clim_PC, cwm_litter_vars))) |>
-  left_join(readRDS(here::here("results/rds/metadata_final.rds")) |>
-              rename_with(\(x) gsub(" ", "_", x)) |>
-              dplyr::select(SampleID, all_of(cwm_bioclim19)),
-            by = c("sampleID" = "SampleID"))
+te_traits <- c(Topt = "topt_est", ctmax = "ctmax_est",
+               pHopt_k = "pHopt_est_k", pHmax_k = "pHmax_est_k")
+te_bioclim19 <- c("MAT", "T_Diurn", "T_Iso", "T_Seas", "T_MaxWarmMo", "T_MinColdMo",
+                  "T_Range", "T_WetQ", "T_DryQ", "T_WarmQ", "T_ColdQ", "MAP",
+                  "P_WetMo", "P_DryMo", "P_Seas", "P_WetQ", "P_DryQ", "P_WarmQ", "P_ColdQ")
+# Analysis A predictors (label -> column); BIO10 = T_WarmQ, BIO5 = T_MaxWarmMo
+te_clim_preds <- c(MAT = "MAT", BIO10 = "T_WarmQ", BIO5 = "T_MaxWarmMo",
+                   PC1 = "PC1.clim", PC2 = "PC2.clim")
 
-cwm_out_dir <- here::here("plots/plots_pdp/CWM")
-dir.create(cwm_out_dir, showWarnings = FALSE, recursive = TRUE)
+te_out_plots  <- here::here("plots/trait_env")
+te_out_tables <- here::here("tables/trait_env")
+dir.create(te_out_plots,  showWarnings = FALSE, recursive = TRUE)
+dir.create(te_out_tables, showWarnings = FALSE, recursive = TRUE)
 
-# Fit one predictor set (RF or GLM), plot, and save figures + validation table.
-# `...` is passed to run_rf_analysis() / run_glm_analysis().
-run_cwm_set <- function(response_vars, clim_vars, litter_vars, method, tag, ...) {
-  predictors <- c(clim_vars, litter_vars)
-  res <- run_models_by_response(
-    df = cwm_model_df, response_vars = response_vars, predictors = predictors,
-    method = method, cache_prefix = here::here("cache", paste0("cwm_", tag)), ...)
+# Display helper for p/q-values (smallest attainable permutation p = 1e-4)
+te_fmt_p <- function(p) ifelse(is.na(p), "", format.pval(p, digits = 2, eps = 1e-4))
+```
 
-  plots <- plot_models_by_response(
-    res, clim_vars = clim_vars, litter_vars = litter_vars,
-    feature_levels = gsub("_", " ", sub("\\.clim$", "", predictors)),
-    palette = allvars_pallete3, theme = apatheme)
+### Sample set (94 → 80) and site definition
 
-  n_resp <- length(res)
-  n_pred <- length(predictors)
-  ggsave(file.path(cwm_out_dir, paste0("pdp_", tag, ".png")), plots$pdp_plot,
-         width = max(120, 32 * n_pred + 50), height = 35 * n_resp + 50,
-         units = "mm", dpi = 300, bg = "white", limitsize = FALSE)
-  ggsave(file.path(cwm_out_dir, paste0("importance_", tag, ".png")), plots$imp_plot,
-         width = 200, height = max(80, (6 * n_pred + 25) * ceiling(n_resp / 2)),
-         units = "mm", dpi = 300, bg = "white", limitsize = FALSE)
-  bind_rows(lapply(res, `[[`, "summary_table")) |>
-    pivot_wider(id_cols = response, names_from = Metric, values_from = Value) |>
-    left_join(plots$summary |> dplyr::select(response, sig_vars), by = "response") |>
-    write.csv(here::here("tables", paste0("CWM_validation_", tag, ".csv")),
-              row.names = FALSE)
+Of the 94 samples with *Curtobacterium* subclade counts, 13 have no
+litter fibre chemistry (cellulose, hemicellulose and lignin all missing;
+12 of them are DV replicate bags). They were excluded when the db-RDA
+sample set was built in `08_dbrda.Rmd`, and `subclades_Ab_md` (and hence
+the CWMs) inherits that set. One more sample has \< 80% of its
+*Curtobacterium* abundance in trait-covered subclades and is removed by
+the coverage filter, leaving 80 samples.
 
-  print(plots$summary)
-  print(plots$pdp_plot)
-  print(plots$imp_plot)
-  invisible(list(res = res, plots = plots))
+Sites are PRISM climate cells (n = 30 among the 80 samples). At 8
+reserves the DV and G plots fall in different cells, so there a site is
+reserve × litter type; elsewhere it is the reserve.
+
+```{r te-sample-attrition}
+te_meta <- readRDS(here::here("results/rds/metadata_final.rds")) |>
+  rename_with(\(x) gsub(" ", "_", x))
+te_ids_counts <- rownames(readRDS(here::here("results/rds/curto_subclades_unrar_otutab.rds")))
+te_ids_rar    <- unique(as.character(subclades_Ab_md$Row.names))
+te_ids_cwm    <- cwm_all$sampleID
+
+te_no_chem <- te_meta |> dplyr::filter(SampleID %in% setdiff(te_ids_counts, te_ids_rar))
+stopifnot(all(is.na(te_no_chem$lignin)), all(is.na(te_no_chem$cellulose)))
+
+te_low_cov <- subclades_Ab_md |>
+  dplyr::filter(Row.names %in% setdiff(te_ids_rar, te_ids_cwm),
+                Subclade %in% unique(cwm_subclade$Subclade), Abundance >= 0.005) |>
+  group_by(Row.names) |>
+  dplyr::summarise(coverage = sum(Abundance), .groups = "drop")
+
+tibble(
+  step    = c("Samples with Curtobacterium subclade counts",
+              "Removed (08_dbrda.Rmd): no cellulose/hemicellulose/lignin data",
+              "Removed (this script): trait coverage < 80%",
+              "Samples analysed"),
+  n       = c(length(te_ids_counts), -nrow(te_no_chem), -nrow(te_low_cov), length(te_ids_cwm)),
+  samples = c("", paste(te_no_chem$SampleID, collapse = ", "),
+              paste0(te_low_cov$Row.names, " (coverage = ", round(te_low_cov$coverage, 3), ")"), "")
+) |>
+  kable(caption = "Sample attrition")
+```
+
+```{r te-data}
+# Site = PRISM climate cell (unique combination of the 19 bioclim values)
+te_site_map <- te_meta |>
+  dplyr::filter(SampleID %in% te_ids_cwm) |>
+  dplyr::mutate(clim_key = do.call(paste, pick(all_of(te_bioclim19)))) |>
+  group_by(reserve_code) |>
+  dplyr::mutate(site = if (n_distinct(clim_key) > 1) paste(reserve_code, Litter_type, sep = "_")
+                       else reserve_code) |>
+  ungroup() |>
+  dplyr::mutate(Ecosystem = dplyr::recode(Ecosystem, "Connifer Forest" = "Conifer Forest")) |>
+  dplyr::select(sampleID = SampleID, site, Ecosystem, Litter_type, clim_key, T_WarmQ, T_MaxWarmMo)
+# one-to-one site <-> climate cell; one ecosystem per site
+stopifnot(n_distinct(te_site_map$site) == n_distinct(te_site_map$clim_key),
+          n_distinct(paste(te_site_map$site, te_site_map$clim_key)) == n_distinct(te_site_map$site),
+          n_distinct(paste(te_site_map$site, te_site_map$Ecosystem)) == n_distinct(te_site_map$site),
+          all(te_site_map$Ecosystem %in% names(ecosystem_colors)))
+
+# Sample-level table with derived litter variables
+te_samples <- cwm_all |>
+  dplyr::select(sampleID, all_of(paste0("CWM_", names(te_traits))),
+                pH, lignin, cellulose, MAT, PC1.clim, PC2.clim) |>
+  inner_join(te_site_map |> dplyr::select(-clim_key), by = "sampleID") |>
+  dplyr::mutate(LCI = lignin / (lignin + cellulose)) |>
+  group_by(site) |>
+  dplyr::mutate(pH_site_mean  = mean(pH),  pH_within  = pH  - pH_site_mean,
+                LCI_site_mean = mean(LCI), LCI_within = LCI - LCI_site_mean) |>
+  ungroup() |>
+  dplyr::mutate(site = factor(site)) |>
+  dplyr::arrange(site, sampleID)
+stopifnot(nrow(te_samples) == 80, !anyNA(te_samples))
+
+# W: sample x subclade weights exactly as used for the CWMs (0.5% entry filter,
+# >= 80% coverage, rescaled to sum to 1); trait table aligned to W's columns
+te_W <- cwm_subclade |>
+  dplyr::transmute(sampleID = as.character(Row.names), Subclade = as.character(Subclade),
+                   w = Abundance / trait_coverage) |>
+  pivot_wider(names_from = Subclade, values_from = w, values_fill = 0) |>
+  column_to_rownames("sampleID") |>
+  as.matrix()
+te_W <- te_W[te_samples$sampleID, ]
+
+te_trait_tab <- cwm_subclade |>
+  dplyr::transmute(Subclade = as.character(Subclade), across(all_of(unname(te_traits)))) |>
+  distinct() |>
+  dplyr::rename(all_of(te_traits))
+stopifnot(!anyDuplicated(te_trait_tab$Subclade))
+te_trait_mat <- te_trait_tab |>
+  column_to_rownames("Subclade") |>
+  as.matrix()
+te_trait_mat <- te_trait_mat[colnames(te_W), ]
+
+# W %*% trait must reproduce the CWMs
+stopifnot(isTRUE(all.equal(unname(te_W %*% te_trait_mat),
+                           unname(as.matrix(te_samples[paste0("CWM_", names(te_traits))])))))
+
+# Site-averaging matrix (rows = sites in factor order, columns = samples)
+te_A <- t(model.matrix(~ site - 1, data = te_samples))
+te_A <- te_A / rowSums(te_A)
+
+# Site-level table (n = 30): site means of sample CWMs + site-level climate
+te_sites <- te_samples |>
+  group_by(site) |>
+  dplyr::summarise(n_samples = n(),
+                   across(starts_with("CWM_"), mean),
+                   across(c(Ecosystem, MAT, T_WarmQ, T_MaxWarmMo, PC1.clim, PC2.clim,
+                            pH_site_mean, LCI_site_mean), dplyr::first),
+                   .groups = "drop")
+stopifnot(nrow(te_sites) == 30,
+          isTRUE(all.equal(unname(te_A %*% te_W %*% te_trait_mat),
+                           unname(as.matrix(te_sites[paste0("CWM_", names(te_traits))])))))
+
+# z-score predictors: climate at site level (n = 30), litter terms at sample level (n = 80)
+te_z <- function(x) as.numeric(scale(x))
+te_sites <- te_sites |>
+  dplyr::mutate(across(c(all_of(unname(te_clim_preds)), pH_site_mean, LCI_site_mean),
+                       te_z, .names = "z_{.col}"))
+te_samples <- te_samples |>
+  dplyr::mutate(across(c(pH_site_mean, pH_within, LCI_site_mean), te_z, .names = "z_{.col}"))
+
+# Permutation indices, drawn once from the section seed and shared by all tests
+te_perm_traits <- replicate(te_nperm, sample.int(ncol(te_W)))   # subclades x nperm
+te_perm_sites  <- replicate(te_nperm, sample.int(nrow(te_sites))) # sites x nperm
+
+c(samples = nrow(te_samples), sites = nrow(te_sites), subclades = ncol(te_W))
+```
+
+### Permutation functions
+
+```{r te-functions}
+# t of the slope in a one-predictor lm, from Pearson r
+te_t_from_r <- function(r, n) r * sqrt((n - 2) / (1 - r^2))
+
+# Two-sided permutation p-value; the observed value counts as one permutation
+te_perm_p <- function(obs, null) (sum(abs(null) >= abs(obs)) + 1) / (length(null) + 1)
+
+# Sample CWMs under permuted traits: column k = W %*% trait[perm[, k]]
+te_permuted_cwms <- function(W, trait, perm) {
+  W %*% matrix(trait[perm], nrow = length(trait))
 }
 
-cwm_rf_args  <- list(ntree = 1000, cv_folds = 10, nperm_oob = 500,
-                     nrep_vi = 500, n_boot = 100, grid.size = 20)
-cwm_glm_args <- list(cv_folds = 10, nrep_vi = 500, n_boot = 100, grid.size = 20)
+# Analysis A: site-level lm(site-mean CWM ~ z(predictor)), max test
+te_max_test_site <- function(trait, pred_label, x_col = te_clim_preds[[pred_label]],
+                             sites = te_sites, W = te_W, A = te_A, traits = te_trait_mat,
+                             perm_sites = te_perm_sites, perm_traits = te_perm_traits) {
+  y <- sites[[paste0("CWM_", trait)]]
+  x <- sites[[paste0("z_", x_col)]]
+  n <- length(y)
+  co    <- summary(lm(y ~ x))$coefficients["x", ]
+  t_obs <- co[["t value"]]
+  stopifnot(abs(te_t_from_r(cor(y, x), n) - t_obs) < 1e-8)
+
+  # Row (site) side: permute predictor values across sites
+  null_row <- te_t_from_r(cor(y, matrix(x[perm_sites], nrow = n))[1, ], n)
+  # Column (subclade) side: permute traits, rebuild sample CWMs, re-aggregate to sites
+  y_perm   <- A %*% te_permuted_cwms(W, traits[, trait], perm_traits)
+  null_col <- te_t_from_r(cor(x, y_perm)[1, ], n)
+
+  tibble(response = paste0("CWM_", trait), predictor = pred_label,
+         estimate = co[["Estimate"]], se = co[["Std. Error"]], statistic = t_obs,
+         p_row = te_perm_p(t_obs, null_row), p_col = te_perm_p(t_obs, null_col),
+         null_col = list(null_col))
+}
+
+# Analysis B: lmer(CWM ~ terms + covariates + (1 | site)).
+# p_row = Satterthwaite (lmerTest); p_col = trait permutation, refitting with lme4.
+te_max_test_lmer <- function(trait, terms = c("z_pH_site_mean", "z_pH_within"),
+                             covariates = "z_LCI_site_mean",
+                             data = te_samples, W = te_W, traits = te_trait_mat,
+                             perm_traits = te_perm_traits) {
+  resp <- paste0("CWM_", trait)
+  fml  <- reformulate(c(terms, covariates, "(1 | site)"), response = resp)
+  fit  <- lmerTest::lmer(fml, data = data)
+  co   <- coef(summary(fit))[-1, , drop = FALSE]
+
+  fit0   <- lme4::lmer(fml, data = data, control = lme4::lmerControl(calc.derivs = FALSE))
+  Y      <- te_permuted_cwms(W, traits[, trait], perm_traits)
+  null_t <- suppressMessages(suppressWarnings(
+    apply(Y, 2, \(y) coef(summary(lme4::refit(fit0, newresp = y)))[terms, "t value"])
+  ))
+  null_t <- matrix(null_t, nrow = length(terms), dimnames = list(terms, NULL))
+
+  tab <- tibble(response = resp, predictor = rownames(co),
+                role = if_else(predictor %in% terms, "test", "covariate"),
+                estimate = co[, "Estimate"], se = co[, "Std. Error"],
+                df = co[, "df"], statistic = co[, "t value"], p_row = co[, "Pr(>|t|)"]) |>
+    dplyr::mutate(p_col = purrr::map2_dbl(predictor, statistic, \(term, t) {
+      if (term %in% terms) te_perm_p(t, null_t[term, ]) else NA_real_
+    }))
+  list(table = tab, null = null_t, fit = fit)
+}
 ```
 
-##### Thermal CWMs ~ climate PCs (PC1, PC2)
+### Step 2: diagnostics
 
-```{r cwm-thermal-climPC, message=FALSE, warning=FALSE, fig.width=8, fig.height=6}
-set.seed(711)
-cwm_rf_thermal_PC <- do.call(run_cwm_set, c(list(
-  response_vars = cwm_thermal_vars, clim_vars = cwm_clim_PC, litter_vars = character(0),
-  method = "rf", tag = "rf_thermal_climPC"), cwm_rf_args))
+```{r te-diagnostics}
+# (a) Correlations among the four traits across subclades
+te_trait_cor <- combn(names(te_traits), 2, simplify = FALSE) |>
+  purrr::map_dfr(\(pr) {
+    a <- te_trait_mat[, pr[1]]; b <- te_trait_mat[, pr[2]]
+    pe <- cor.test(a, b, method = "pearson")
+    sp <- suppressWarnings(cor.test(a, b, method = "spearman", exact = FALSE))
+    tibble(trait_1 = pr[1], trait_2 = pr[2], n = length(a),
+           pearson_r = unname(pe$estimate), pearson_p = pe$p.value,
+           spearman_rho = unname(sp$estimate), spearman_p = sp$p.value)
+  })
+kable(te_trait_cor, digits = 3, caption = "Trait correlations across subclades")
 
-set.seed(711)
-cwm_glm_thermal_PC <- do.call(run_cwm_set, c(list(
-  response_vars = cwm_thermal_vars, clim_vars = cwm_clim_PC, litter_vars = character(0),
-  method = "glm", tag = "glm_thermal_climPC"), cwm_glm_args))
+# (b) Site-mean correlations (n = 30): litter pH, lignin, cellulose vs MAT/BIO10/BIO5/PC1/PC2
+# Site means avoid pseudoreplication (climate is constant within a site)
+te_site_env <- te_samples |>
+  dplyr::group_by(site) |>
+  dplyr::summarise(across(c(MAT, T_WarmQ, T_MaxWarmMo, PC1.clim, PC2.clim,
+                                 pH, lignin, cellulose),
+                          \(x) mean(x, na.rm = TRUE)), .groups = "drop") |>
+  dplyr::mutate(across(where(is.numeric), \(x) ifelse(is.nan(x), NA, x)))
+
+te_env_cor <- expand_grid(climate = c(MAT = "MAT", BIO10 = "T_WarmQ", BIO5 = "T_MaxWarmMo",
+                                      PC1 = "PC1.clim", PC2 = "PC2.clim"),
+                          litter  = c("pH", "lignin", "cellulose")) |>
+  dplyr::mutate(climate_label = names(climate)) |>
+  dplyr::mutate(res = purrr::map2(climate, litter, \(cl, l) {
+    d  <- te_site_env[complete.cases(te_site_env[, c(cl, l)]), ]
+    pe <- cor.test(d[[cl]], d[[l]], method = "pearson")
+    sp <- suppressWarnings(cor.test(d[[cl]], d[[l]], method = "spearman", exact = FALSE))
+    tibble(n = nrow(d), pearson_r = unname(pe$estimate), pearson_p = pe$p.value,
+           spearman_rho = unname(sp$estimate), spearman_p = sp$p.value)
+  })) |>
+  dplyr::select(climate = climate_label, litter, res) |>
+  unnest(res)
+kable(te_env_cor, digits = 3,
+      caption = "Climate (MAT, BIO10, BIO5, PC1, PC2) vs site-mean litter pH, lignin and cellulose (n = 30 sites; uncorrected p-values)")
+write.csv(te_env_cor, file.path(te_out_tables, "diag_climate_litter_cor_sitemeans.csv"), row.names = FALSE)
+
+# (c) Within- vs among-site variance of litter pH and LCI (intercept-only lmer)
+te_icc <- purrr::map_dfr(c(pH = "pH", LCI = "LCI"), \(v) {
+  vc <- as.data.frame(VarCorr(lme4::lmer(reformulate("(1 | site)", response = v),
+                                         data = te_samples)))
+  among  <- vc$vcov[vc$grp == "site"]
+  within <- vc$vcov[vc$grp == "Residual"]
+  tibble(n_samples = nrow(te_samples), n_sites = nlevels(te_samples$site),
+         var_among = among, var_within = within, ICC = among / (among + within))
+}, .id = "variable")
+kable(te_icc, digits = 4, caption = "Variance partitioning of litter variables (ICC = among-site share)")
+
+write.csv(te_trait_cor,       file.path(te_out_tables, "diag_trait_correlations.csv"),  row.names = FALSE)
+write.csv(te_icc,             file.path(te_out_tables, "diag_litter_ICC.csv"),          row.names = FALSE)
 ```
 
-##### Thermal CWMs ~ 19 bioclim variables
+**Interpretation (values from the 2026-11-17 run).**
 
-```{r cwm-thermal-bioclim19, message=FALSE, warning=FALSE, fig.width=30, fig.height=8}
-set.seed(711)
-cwm_rf_thermal_bioclim <- do.call(run_cwm_set, c(list(
-  response_vars = cwm_thermal_vars, clim_vars = cwm_bioclim19, litter_vars = character(0),
-  method = "rf", tag = "rf_thermal_bioclim19"), cwm_rf_args))
+- **Traits:** Topt and CTmax are strongly correlated across the 14
+  subclades (Pearson r = 0.84, Spearman ρ = 0.65), so their tests are
+  not independent evidence. pH traits are only weakly related to the
+  thermal traits (largest: pHmax–Topt, r = 0.52, p = 0.06) and to each
+  other (r = 0.24).
+- **Climate vs pH, lignin and cellulose (site means, n = 30;
+  table (b2)):** cellulose is unrelated to MAT, BIO10 and BIO5
+  (\|r\| ≤ 0.06) and to PC1 and PC2 (\|r\| ≤ 0.09). Site-mean lignin is negatively correlated with all
+  three temperature variables (Pearson r = −0.35 MAT, −0.41 BIO10,
+  −0.35 BIO5; unadjusted p = 0.06, 0.02, 0.06; Spearman ρ = −0.31,
+  −0.43, −0.40, p = 0.10, 0.02, 0.03; all p-values uncorrected,
+  exploratory diagnostic). This indicates a possible moderate
+  lignin–temperature relationship that 30 sites cannot confirm.
+  Site-mean pH shows no evidence of correlation with any of the three
+  (p ≥ 0.10), but is negatively correlated with climate PC1 (Pearson
+  r = −0.42, p = 0.02; Spearman ρ = −0.41, p = 0.02) and not with PC2
+  (r = −0.07, p = 0.73). Lignin is unrelated to PC1 (r = 0.01,
+  p = 0.96) and shows a weak, non-significant negative trend with PC2
+  (r = −0.33, p = 0.08; ρ = −0.27, p = 0.14).
+  Sample-level correlations (n = 80) were stronger (lignin p ≈ 0.002),
+  but treat samples within a site as pseudoreplicates and are not used.
+- **Variance partitioning:** 79% of the variance in litter pH lies among
+  sites (ICC = 0.79), while LCI varies mostly within sites (ICC = 0.09).
+- **Implication:** the MAT/BIO10/BIO5 results and the litter-pH results
+  can be interpreted separately, but climate PC1 is partly confounded
+  with site-mean litter pH. Because pH varies mostly among sites, the
+  the association is only suggestive (BIO10 p = 0.02, others p ≈ 0.06;
+  PC2 p = 0.08). Lignin is not related to PC1, so the PC1 robustness
+  check is not affected by this lignin–temperature trend.
+  Site-mean LCI also has little among-site variation. Lignin tends to
+  be lower at warmer sites, so lignin effects in the CWM regressions may
+  be partly confounded with temperature, although with n = 30 sites
+  the association is only suggestive (BIO10 p = 0.02, others p ≈ 0.06).
 
-# Rank-deficient design: glm() drops the aliased T_Range coefficient (NA)
-set.seed(711)
-cwm_glm_thermal_bioclim <- do.call(run_cwm_set, c(list(
-  response_vars = cwm_thermal_vars, clim_vars = cwm_bioclim19, litter_vars = character(0),
-  method = "glm", tag = "glm_thermal_bioclim19"), cwm_glm_args))
+### Step 3: Analysis A — temperature traits × climate (site level, n = 30)
+
+Six single-predictor `lm()` fits on site means (2 thermal traits × MAT,
+BIO10, BIO5). Estimates are per SD of the predictor, in CWM units (°C).
+BH is applied to `p_max` across these 6 tests. Climate PC1 and PC2 are
+not part of Analysis A; they are used only as covariates in the B2
+sensitivity analysis.
+
+```{r te-analysis-A}
+# Analysis A predictors: the three trait-matched climate variables only
+te_A_preds <- te_clim_preds[c("MAT", "BIO10", "BIO5")]
+
+# The cache file also holds PC1/PC2 fits from an earlier run; they are dropped
+# here (the permutation indices are shared, so the 6 kept rows are unchanged)
+te_A_results <- cached(here::here(paste0("cache/te_A_perm", te_nperm, ".rds")), {
+  expand_grid(trait = c("Topt", "ctmax"), pred_label = names(te_A_preds)) |>
+    purrr::pmap_dfr(\(trait, pred_label) te_max_test_site(trait, pred_label))
+}) |>
+  dplyr::filter(predictor %in% names(te_A_preds)) |>
+  dplyr::mutate(p_max = pmax(p_row, p_col),
+                q_BH  = p.adjust(p_max, method = "BH"))
+stopifnot(nrow(te_A_results) == 6)
+
+te_A_results |>
+  dplyr::select(response, predictor, estimate, se, statistic, p_row, p_col, p_max, q_BH) |>
+  dplyr::mutate(across(c(p_row, p_col, p_max, q_BH), te_fmt_p)) |>
+  kable(digits = 3,
+        caption = paste("Analysis A: site-mean CWM ~ climate (n = 30 sites, 9,999 permutations each side).",
+                        "q_BH: BH across the 6 tests."))
+
+te_A_results |> dplyr::select(-null_col) |>
+  write.csv(file.path(te_out_tables, "analysis_A_site_lm_maxtest.csv"), row.names = FALSE)
 ```
 
-##### pH CWMs ~ litter chemistry
+#### Exploratory: thermal CWMs and site-mean litter lignin
 
-```{r cwm-pH-litter, message=FALSE, warning=FALSE, fig.width=12, fig.height=6}
-set.seed(711)
-cwm_rf_pH_litt <- do.call(run_cwm_set, c(list(
-  response_vars = cwm_pH_vars, clim_vars = character(0), litter_vars = cwm_litter_vars,
-  method = "rf", tag = "rf_pH_litt"), cwm_rf_args))
+Site-mean lignin is moderately correlated with the temperature
+predictors (r = −0.35 to −0.41; see the correlation table in Step 2).
+Here the lignin–thermal-CWM association is tested directly with the same
+site-level max test (9,999 permutations each side, same indices; BH
+across these 2 tests). This test was not planned in advance and is
+exploratory. Its purpose is to show that an association that is strong
+on the environment side disappears under the trait permutation, which
+illustrates the inflation the max test corrects.
 
-set.seed(711)
-cwm_glm_pH_litt <- do.call(run_cwm_set, c(list(
-  response_vars = cwm_pH_vars, clim_vars = character(0), litter_vars = cwm_litter_vars,
-  method = "glm", tag = "glm_pH_litt"), cwm_glm_args))
+```{r te-analysis-A-lignin}
+te_sites_lig <- te_sites |>
+  left_join(te_samples |> group_by(site) |>
+              dplyr::summarise(lignin_site_mean = mean(lignin), .groups = "drop"),
+            by = "site") |>
+  dplyr::mutate(z_lignin_site_mean = te_z(lignin_site_mean))
+stopifnot(nrow(te_sites_lig) == 30, !anyNA(te_sites_lig$lignin_site_mean),
+          identical(as.character(te_sites_lig$site), levels(te_samples$site)))
+
+te_A_lig <- purrr::map_dfr(c("Topt", "ctmax"), \(tr)
+  te_max_test_site(tr, "lignin", x_col = "lignin_site_mean", sites = te_sites_lig)) |>
+  dplyr::mutate(p_max = pmax(p_row, p_col), q_BH = p.adjust(p_max, method = "BH"))
+
+te_A_lig |>
+  dplyr::select(response, predictor, estimate, se, statistic, p_row, p_col, p_max, q_BH) |>
+  dplyr::mutate(across(c(p_row, p_col, p_max, q_BH), te_fmt_p)) |>
+  kable(digits = 3, caption = "Exploratory: site-mean CWM ~ site-mean lignin (n = 30; max test; BH across 2 tests)")
+
+te_A_lig |> dplyr::select(-null_col) |>
+  write.csv(file.path(te_out_tables, "analysis_A_lignin_maxtest.csv"), row.names = FALSE)
 ```
 
-#### RLQ + fourth corner analysis
+**Interpretation (values from the 2026-11-24 run).** Site-mean lignin is
+negatively associated with both thermal CWMs on the site side (−0.32 °C
+Topt and −0.35 °C CTmax per SD; p_row = 0.010 and 0.006), but not on the
+subclade side (p_col = 0.39 and 0.34; q = 0.39 for both). Random trait
+values assigned to the subclades produce lignin associations at least
+this strong in about 34–39% of permutations. As in B2, lignin tracks
+subclade composition and any CWM inherits that, so there is no evidence
+that lignin structures the communities by thermal traits (inconclusive
+with 14 subclades, not evidence of no effect).
 
-Here since we don't have trait data for all subclades we will restrict the analysis to those we do have data for. To do so we will subset the community composition table and recalculate proportions with those that we do have.
+```{r te-figure-A, fig.width=10, fig.height=5}
+te_pred_labels  <- c(MAT = "MAT (°C)", BIO10 = "BIO10 (°C)", BIO5 = "BIO5 (°C)",
+                     PC1 = "Climate PC1", PC2 = "Climate PC2")
+te_resp_labels  <- c(CWM_Topt = "CWM Topt (°C)", CWM_ctmax = "CWM CTmax (°C)",
+                     CWM_pHopt_k = "CWM pH opt", CWM_pHmax_k = "CWM pH max")
 
-```{r rlq-fourth-corner}
-library(ade4)
+te_figA_data <- te_sites |>
+  dplyr::select(site, Ecosystem, CWM_Topt, CWM_ctmax, all_of(unname(te_A_preds))) |>
+  pivot_longer(c(CWM_Topt, CWM_ctmax), names_to = "response", values_to = "cwm") |>
+  pivot_longer(all_of(unname(te_A_preds)), names_to = "column", values_to = "x") |>
+  dplyr::mutate(predictor = factor(names(te_A_preds)[match(column, te_A_preds)],
+                                   levels = names(te_A_preds)),
+                response = factor(response, levels = c("CWM_Topt", "CWM_ctmax")))
 
-# get subclades with trait data
-keep_subclds <- intersect(traits_subclade$subclade, pH_traits_subclade$subclade)
-keep_subclds <- keep_subclds[-15]
+te_figA_ann <- te_A_results |>
+  dplyr::mutate(predictor = factor(predictor, levels = names(te_A_preds)),
+                response = factor(response, levels = c("CWM_Topt", "CWM_ctmax")),
+                label = paste0("p_max = ", te_fmt_p(p_max), ", BH p = ", te_fmt_p(q_BH)))
 
-keep_subclds_T <- traits_subclade$subclade
-keep_subclds_T <- keep_subclds_T[-16]
+te_plot_fig_A <- function(data, ann, pred_labels, caption) {
+  ggplot(data, aes(x, cwm)) +
+    geom_smooth(method = "lm", formula = y ~ x, colour = "black", fill = "grey60", alpha = 0.2) +
+    geom_point(aes(colour = Ecosystem), size = 1.8, alpha = 0.85) +
+    geom_text(data = ann, aes(x = -Inf, y = Inf, label = label),
+              hjust = -0.05, vjust = 1.5, size = 2.5, inherit.aes = FALSE) +
+    # headroom for the annotation
+    scale_y_continuous(expand = expansion(mult = c(0.05, 0.22))) +
+    scale_colour_manual(values = ecosystem_colors, name = "Ecosystem") +
+    facet_grid(response ~ predictor, scales = "free",
+               labeller = labeller(response = te_resp_labels, predictor = pred_labels)) +
+    labs(x = NULL, y = "Site-mean CWM", caption = caption) +
+    te_theme +
+    theme(legend.position = "bottom")
+}
 
-colnames(subclades_unrar_otutab) <- tax$subclade[match(colnames(subclades_unrar_otutab), row.names(tax))]
+te_fig_A <- te_plot_fig_A(
+  te_figA_data, te_figA_ann, te_pred_labels,
+  caption = paste("Points: site means (n = 30), coloured by ecosystem. Line and band: OLS fit and naive 95% CI;",
+                  "inference uses p_max; q = BH across the 6 tests.")
+)
+te_fig_A
+ggsave(file.path(te_out_plots, "fig_A_site_CWM_climate.png"), te_fig_A,
+       width = 250, height = 130, units = "mm", dpi = 300, bg = "white")
+```
 
-subclades_unrar_otutab_sub <- subclades_unrar_otutab[, keep_subclds, drop = FALSE]
-subclades_unrar_otutab_sub_T <- subclades_unrar_otutab[, keep_subclds_T, drop = FALSE]
+```{r te-figure-A-matched, fig.width=11, fig.height=5}
+te_matched_preds <- c("MAT", "BIO10", "BIO5")
+te_pred_labels_long <- c(MAT   = "MAT (°C)",
+                         BIO10 = "Mean temp. warmest quarter (°C)",
+                         BIO5  = "Max temp. warmest month (°C)")
 
-sort(rowSums(subclades_unrar_otutab_sub_T))
+te_figA3_data <- te_figA_data |>
+  dplyr::filter(predictor %in% te_matched_preds) |>
+  droplevels()
 
-subclades_rar_otutab_sub <- rrarefy.perm(subclades_unrar_otutab_sub, sample = 1900, n = 100, round.out = T)
-subclades_rar_otutab <- rrarefy.perm(subclades_unrar_otutab, sample = 1900, n = 100, round.out = T)
-subclades_rar_otutab_sub_T <- rrarefy.perm(subclades_unrar_otutab_sub_T, sample = 1900, n = 100, round.out = T)
+te_figA3_ann <- te_figA_ann |>
+  dplyr::filter(predictor %in% te_matched_preds) |>
+  droplevels() |>
+  dplyr::mutate(label = paste0("p_max = ", te_fmt_p(p_max), ", BH p = ", te_fmt_p(q_BH)))
 
-# subset community comp. table
-L_sub <- subclades_rar_otutab_sub
-excluded_subclds <- setdiff(colnames(subclades_rar_otutab), colnames(L_sub))
+te_fig_A3 <- te_plot_fig_A(
+  te_figA3_data, te_figA3_ann, te_pred_labels_long,
+  caption = paste("Points: site means (n = 30), coloured by ecosystem. Line and band: OLS fit and naive 95% CI;",
+                  "inference uses p_max; q = BH across the 6 trait-matched tests.")
+)
+te_fig_A3
+ggsave(file.path(te_out_plots, "fig_A_site_CWM_climate_matched.png"), te_fig_A3,
+       width = 270, height = 130, units = "mm", dpi = 300, bg = "white")
+```
 
-L_sub_T <- subclades_rar_otutab_sub_T
+### Step 4: Analysis B — pH traits × litter chemistry (sample level, nested)
 
+`lmer(CWM ~ pH_site_mean + pH_within + LCI_site_mean + (1 | site))`, all
+predictors z-scored across the 80 samples. `p_row` is the Satterthwaite
+p-value; `p_col` refits the model to CWMs rebuilt from permuted traits.
+BH is applied to `p_max` across the four pH terms. LCI is a covariate:
+its estimate and Satterthwaite p are reported, but it is not a
+hypothesis test.
 
-# trait coverage relative to Curtobacterium rarefied reads
-covg <- rowSums(subclades_unrar_otutab_sub) / rowSums(subclades_unrar_otutab)
-keep <- covg >= 0.75
-L_sub <- L_sub[keep, , drop = FALSE]
-
-L_prop <- sweep(L_sub, 1, rowSums(L_sub), "/")
-
-L_prop_T <- sweep(L_sub_T, 1, rowSums(L_sub), "/")
-
-
-# PCA on climate PCs and litter vars
-  # preapre data frame first
-preRL <- md4dbrda_subclades |>
-  dplyr::filter(row.names(md4dbrda_subclades)  %in% row.names(L_prop)) |>
-  dplyr::select(pH, cellulose, hemicellulose, lignin, crude_protein, PC1.clim, PC2.clim) |>
-  drop_na()
-  # run PCA
-
-preRL_climPCs <- md4dbrda_subclades |>
-  dplyr::filter(row.names(md4dbrda_subclades)  %in% row.names(L_prop)) |>
-  dplyr::select(PC1.clim, PC2.clim) |>
-  drop_na()
-
-
-preRL_G <- md4dbrda_subclades |>
-  dplyr::filter(row.names(md4dbrda_subclades)  %in% row.names(L_prop)) |>
-  dplyr::filter(Litter_type == "G") |> 
-  dplyr::select(pH, cellulose, hemicellulose, lignin, crude_protein, PC1.clim, PC2.clim) |>
-  drop_na()
-
-preRL_G_T <- md4dbrda_subclades |>
-  dplyr::filter(row.names(md4dbrda_subclades)  %in% row.names(L_prop)) |>
-  dplyr::filter(Litter_type == "G") |> 
-  dplyr::select(PC1.clim, PC2.clim) |>
-  drop_na()
-
-G_samples <- row.names(preRL_G)
-
-preRL_climvars <- md4dbrda_subclades |>
-  dplyr::filter(row.names(md4dbrda_subclades)  %in% row.names(L_prop)) |>
-  dplyr::select(pH, cellulose, hemicellulose, lignin, crude_protein, MAT, `T Diurn`, `T Iso`, MAP, `P Seas`) |>
-  drop_na()
-
-
-preRL_climvars_only <- md4dbrda_subclades |>
-  dplyr::filter(row.names(md4dbrda_subclades)  %in% row.names(L_prop)) |>
-  dplyr::select(MAT, `T Diurn`, `T Iso`, MAP, `P Seas`) |>
-  drop_na()
-
-preRL_climvars_only_G <- md4dbrda_subclades |>
-  dplyr::filter(row.names(md4dbrda_subclades)  %in% row.names(L_prop)) |>
-  dplyr::filter(Litter_type == "G") |> 
-  dplyr::select(MAT, `T Diurn`, `T Iso`, MAP, `P Seas`) |>
-  drop_na()
-
-preRL_climvarsPCs_G <- md4dbrda_subclades |>
-  dplyr::filter(row.names(md4dbrda_subclades)  %in% row.names(L_prop)) |>
-  dplyr::filter(Litter_type == "G") |> 
-  dplyr::select(PC1.clim, PC2.clim) |>
-  drop_na()
-
-L_prop <- L_prop[rownames(preRL),]
-
-L_prop_G <- L_prop[G_samples, , drop = F]
-
-L_prop_T <- L_prop_T[rownames(preRL_climPCs), , drop = F]
-
-L_prop_T_G <- L_prop_T[G_samples, , drop = F]
-
-# Correspondence analysis on comm. comp
-dL <- dudi.coa(L_prop, scannf = FALSE, nf = 2)
-dL_G <- dudi.coa(L_prop_G, scannf = FALSE, nf = 2)
-dL_T <- dudi.coa(L_prop_T, scannf = FALSE, nf = 2)
-dL_T_G <- dudi.coa(L_prop_T_G, scannf = FALSE, nf = 2)
-
-dR <- dudi.pca(preRL, row.w = dL$lw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dR_climvars <- dudi.pca(preRL_climvars, row.w = dL$lw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dR_climvarsPCs <- dudi.pca(preRL_climPCs, row.w = dL$lw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dR_climvars_only <- dudi.pca(preRL_climvars_only, row.w = dL$lw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dR_G <- dudi.pca(preRL_G, row.w = dL_G$lw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dR_GT <- dudi.pca(preRL_G_T, row.w = dL_G$lw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dR_climvars_GT <- dudi.pca(preRL_climvars_only_G, row.w = dL_G$lw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dR_climvars_GT <- dudi.pca(preRL_climvarsPCs_G, row.w = dL_G$lw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-
-Q_T <- traits_subclade %>%
-  dplyr::rename(temp_breadth = breadth_est,
-                temp_n_strains = n_strains) |> 
-  #inner_join(pH_traits_subclade,
-  #           by = "subclade") %>%
-  #dplyr::rename(pH_breadth = breadth_est,
-  #              pH_n_strains = n_strains) |>
-  dplyr::filter(!is.na(subclade)) |>
-  dplyr::select(-c(temp_n_strains, topt_ci_hi, topt_ci_lo, topt_ci_est#, pH_n_strains, pHopt_ci_est, pHopt_ci_hi, pHopt_ci_lo
-                   )) |>
-  column_to_rownames("subclade")
-
-
-Q_pH <- pH_traits_subclade |>
-  dplyr::rename(pH_breadth = breadth_est,
-                pH_n_strains = n_strains) |> 
-  dplyr::filter(!is.na(subclade)) |>
-  dplyr::select(-c(pH_n_strains, pHopt_ci_est, pHopt_ci_hi, pHopt_ci_lo)) |>
-  column_to_rownames("subclade")
-
-dQ <- ade4::dudi.pca(Q, row.w = dL$cw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dQ_G <- ade4::dudi.pca(Q, row.w = dL_G$cw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-
-dQ_T <- ade4::dudi.pca(Q_T, row.w = dL_T$cw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-dQ_TG <- ade4::dudi.pca(Q_T, row.w = dL_T_G$cw, center = TRUE, scale = TRUE, scannf = FALSE, nf = 2)
-
-
-fc <- cached(here::here("cache/fc.rds"), {
-  ade4::fourthcorner(preRL, as.data.frame(L_prop), Q, modeltype = 6, nrepet = 9999)
+```{r te-analysis-B, message=FALSE, warning=FALSE}
+te_B <- cached(here::here(paste0("cache/te_B_perm", te_nperm, ".rds")), {
+  purrr::map(c(pHopt_k = "pHopt_k", pHmax_k = "pHmax_k"), te_max_test_lmer)
 })
-summary(fc)
-plot(fc)
 
-rlq_obj <- rlq(dR, dL, dQ, scannf = FALSE, nf = 2)
-summary(rlq_obj)
-plot(rlq_obj)
+te_B_results <- purrr::map_dfr(te_B, "table") |>
+  dplyr::mutate(p_max = if_else(role == "test", pmax(p_row, p_col), NA_real_))
+te_B_results$q_BH <- NA_real_
+te_B_results$q_BH[te_B_results$role == "test"] <-
+  p.adjust(te_B_results$p_max[te_B_results$role == "test"], method = "BH")
 
-fc_G <- cached(here::here("cache/fc_G.rds"), {
-  ade4::fourthcorner(preRL_G, as.data.frame(L_prop_G), Q, modeltype = 6, nrepet = 9999)
+te_B_results |>
+  dplyr::select(response, predictor, role, estimate, se, df, statistic, p_row, p_col, p_max, q_BH) |>
+  dplyr::mutate(across(c(p_row, p_col, p_max, q_BH), te_fmt_p)) |>
+  kable(digits = 3, caption = "Analysis B: CWM ~ pH_site_mean + pH_within + LCI_site_mean + (1 | site) (n = 80 samples, 30 sites)")
+
+# Sensitivity: the same model without LCI
+te_B_noLCI <- purrr::map_dfr(c("pHopt_k", "pHmax_k"), \(tr) {
+  fit <- lmerTest::lmer(reformulate(c("z_pH_site_mean", "z_pH_within", "(1 | site)"),
+                                    response = paste0("CWM_", tr)), data = te_samples)
+  co <- coef(summary(fit))[-1, , drop = FALSE]
+  tibble(response = paste0("CWM_", tr), predictor = rownames(co),
+         estimate_noLCI = co[, "Estimate"], se_noLCI = co[, "Std. Error"],
+         p_row_noLCI = co[, "Pr(>|t|)"])
 })
-summary(fc_G)
-plot(fc_G)
+te_B_LCI_compare <- te_B_results |>
+  dplyr::filter(role == "test") |>
+  dplyr::select(response, predictor, estimate, se) |>
+  left_join(te_B_noLCI, by = c("response", "predictor")) |>
+  dplyr::mutate(change = estimate_noLCI - estimate,
+                change_in_SE_units = change / se)
+kable(te_B_LCI_compare, digits = 4,
+      caption = "pH estimates with and without the LCI covariate")
 
-rlq_obj_G <- rlq(dR_G, dL_G, dQ_G, scannf = FALSE, nf = 2)
-summary(rlq_obj_G)
-plot(rlq_obj_G)
+te_B_results |> write.csv(file.path(te_out_tables, "analysis_B_lmer_maxtest.csv"), row.names = FALSE)
+te_B_LCI_compare |> write.csv(file.path(te_out_tables, "analysis_B_LCI_sensitivity.csv"), row.names = FALSE)
+```
 
-fc_climvars <- cached(here::here("cache/fc_climvars.rds"), {
-  ade4::fourthcorner(preRL_climvars, as.data.frame(L_prop_T), Q_T, modeltype = 6, nrepet = 9999)
+```{r te-figure-B, fig.width=8, fig.height=6}
+te_figB_data <- bind_rows(
+  te_sites |>
+    dplyr::transmute(site, panel = "Among sites", x = pH_site_mean, CWM_pHopt_k, CWM_pHmax_k),
+  te_samples |>
+    group_by(site) |>
+    dplyr::mutate(across(c(CWM_pHopt_k, CWM_pHmax_k), \(v) v - mean(v))) |>
+    ungroup() |>
+    dplyr::transmute(site, panel = "Within sites", x = pH_within, CWM_pHopt_k, CWM_pHmax_k)
+) |>
+  pivot_longer(c(CWM_pHopt_k, CWM_pHmax_k), names_to = "response", values_to = "y") |>
+  dplyr::mutate(response = factor(response, levels = c("CWM_pHopt_k", "CWM_pHmax_k")))
+
+te_figB_ann <- te_B_results |>
+  dplyr::filter(role == "test") |>
+  dplyr::mutate(response = factor(response, levels = c("CWM_pHopt_k", "CWM_pHmax_k")),
+                panel = if_else(predictor == "z_pH_site_mean", "Among sites", "Within sites"),
+                label = paste0("p_max = ", te_fmt_p(p_max), ", q = ", te_fmt_p(q_BH)))
+
+te_fig_B <- ggplot(te_figB_data, aes(x, y)) +
+  geom_smooth(method = "lm", formula = y ~ x, colour = "black", fill = "grey60", alpha = 0.2) +
+  geom_point(aes(colour = site), size = 1.8, alpha = 0.85) +
+  geom_text(data = te_figB_ann, aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.05, vjust = 1.5, size = 2.8, inherit.aes = FALSE) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.18))) +
+  scale_colour_viridis_d(guide = "none") +
+  # independent y per panel: among (site means) and within (centred) differ in scale
+  ggh4x::facet_grid2(response ~ panel, scales = "free", independent = "y",
+                     labeller = labeller(response = te_resp_labels)) +
+  labs(x = "Litter pH (among: site mean; within: deviation from site mean)",
+       y = "CWM (among: site mean; within: site-centred)",
+       caption = "Points coloured by site. Lines: pooled OLS fits for display; inference uses the mixed model and p_max.") +
+  te_theme
+te_fig_B
+ggsave(file.path(te_out_plots, "fig_B_pH_among_within.png"), te_fig_B,
+       width = 180, height = 150, units = "mm", dpi = 300, bg = "white")
+```
+
+### Step 4b: pH traits × each litter chemistry variable (sample level, nested)
+
+The Analysis B max test, run for each of three litter variables in turn
+(pH, lignin, cellulose). Each is split into a site mean and a
+within-site deviation, and the model is
+`lmer(CWM ~ x_site_mean + x_within + (1 | site))`. There is one litter
+variable per model and no covariates, so the litter-pH rows differ from
+Analysis B, which also adjusted for LCI. Predictors are z-scored across
+the 80 samples; estimates are per SD in CWM units. BH is applied to
+`p_max` across all 12 tests (2 traits × 3 variables × 2 levels). The
+decomposition and ICC table also cover hemicellulose and crude protein,
+for the sample-level export.
+
+```{r te-analysis-B2, message=FALSE, warning=FALSE}
+# All five are decomposed (ICC + sample-level export); only te_litter_vars are tested
+te_litter_vars_all <- c("pH", "lignin", "cellulose", "hemicellulose", "crude_protein")
+te_litter_vars     <- c("pH", "lignin", "cellulose")
+
+# Site-mean / within-site decomposition for each litter variable (row order kept = W rows)
+te_samples_litt <- te_samples |>
+  dplyr::select(sampleID, site, Ecosystem, all_of(paste0("CWM_", names(te_traits)))) |>
+  left_join(cwm_all |> dplyr::select(sampleID, all_of(te_litter_vars_all)), by = "sampleID") |>
+  group_by(site) |>
+  dplyr::mutate(across(all_of(te_litter_vars_all), mean, .names = "{.col}_site_mean")) |>
+  ungroup()
+for (v in te_litter_vars_all) {
+  te_samples_litt[[paste0(v, "_within")]] <- te_samples_litt[[v]] - te_samples_litt[[paste0(v, "_site_mean")]]
+}
+te_samples_litt <- te_samples_litt |>
+  dplyr::mutate(across(c(ends_with("_site_mean"), ends_with("_within")), te_z, .names = "z_{.col}"))
+stopifnot(identical(te_samples_litt$sampleID, rownames(te_W)), !anyNA(te_samples_litt))
+
+# Among- vs within-site variance of each litter variable
+te_icc_litt <- purrr::map_dfr(setNames(te_litter_vars_all, te_litter_vars_all), \(v) {
+  vc <- as.data.frame(VarCorr(lme4::lmer(reformulate("(1 | site)", response = v),
+                                         data = te_samples_litt)))
+  among <- vc$vcov[vc$grp == "site"]; within <- vc$vcov[vc$grp == "Residual"]
+  tibble(var_among = among, var_within = within, ICC = among / (among + within))
+}, .id = "variable")
+kable(te_icc_litt, digits = 4, caption = "Litter variables: among-site share of variance (ICC)")
+
+# Variable set is in the cache name so changing te_litter_vars can't reuse a stale fit
+te_B2 <- cached(here::here(paste0("cache/te_B2_", paste(te_litter_vars, collapse = "_"),
+                                  "_perm", te_nperm, ".rds")), {
+  expand_grid(trait = c("pHopt_k", "pHmax_k"), variable = te_litter_vars) |>
+    purrr::pmap(\(trait, variable) {
+      res <- te_max_test_lmer(trait,
+                              terms = paste0("z_", variable, c("_site_mean", "_within")),
+                              covariates = character(0), data = te_samples_litt)
+      res$table$variable <- variable
+      res$variable <- variable
+      res
+    })
 })
-summary(fc_climvars)
-plot(fc_climvars)
 
-rlq_obj_climvars <- rlq(dR_climvars, dL_T, dQ_T, scannf = FALSE, nf = 2)
-summary(rlq_obj_climvars)
-plot(rlq_obj_climvars)
+te_B2_results <- purrr::map_dfr(te_B2, "table") |>
+  dplyr::mutate(level = if_else(grepl("_site_mean$", predictor), "among sites", "within sites"),
+                p_max = pmax(p_row, p_col),
+                q_BH  = p.adjust(p_max, method = "BH")) |>
+  dplyr::select(response, variable, level, estimate, se, df, statistic, p_row, p_col, p_max, q_BH)
 
-fc_climvarsPCs <- cached(here::here("cache/fc_climvarsPCs.rds"), {
-  ade4::fourthcorner(preRL_climPCs, as.data.frame(L_prop_T), Q_T, modeltype = 6, nrepet = 9999)
+te_B2_results |>
+  dplyr::mutate(across(c(p_row, p_col, p_max, q_BH), te_fmt_p)) |>
+  kable(digits = 4, caption = paste0("pH-trait CWMs ~ litter variable (site mean + within-site), ",
+                                     "max test, BH across ", nrow(te_B2_results), " tests"))
+
+te_B2_results |> write.csv(file.path(te_out_tables, "analysis_B2_pH_traits_litter_maxtest.csv"), row.names = FALSE)
+```
+
+#### Check: pH min and pH breadth
+
+Same B2 models for the two remaining pH-curve traits (`_k` estimates, as
+for pH opt and pH max), as a sensitivity check rather than a hypothesis
+test. pH breadth is nearly collinear with pH max across the 14 subclades
+(r = 0.94), so it is not independent evidence. BH is applied within
+these 12 tests only. The permutation indices are the same as for the
+main B2 tests.
+
+```{r te-analysis-B2-check, message=FALSE, warning=FALSE}
+te_traits_check <- c(pHmin_k = "pHmin_est_k", pHbreadth_k = "pH_breadth_k")
+
+te_trait_mat_check <- cwm_subclade |>
+  dplyr::transmute(Subclade = as.character(Subclade), across(all_of(unname(te_traits_check)))) |>
+  distinct() |>
+  dplyr::rename(all_of(te_traits_check)) |>
+  column_to_rownames("Subclade") |>
+  as.matrix()
+te_trait_mat_check <- te_trait_mat_check[colnames(te_W), ]
+
+te_samples_litt_check <- te_samples_litt |>
+  left_join(cwm_all |> dplyr::select(sampleID, CWM_pHmin_k, CWM_pHbreadth_k), by = "sampleID")
+stopifnot(identical(te_samples_litt_check$sampleID, rownames(te_W)),
+          !anyNA(te_trait_mat_check),
+          isTRUE(all.equal(unname(te_W %*% te_trait_mat_check),
+                           unname(as.matrix(te_samples_litt_check[c("CWM_pHmin_k", "CWM_pHbreadth_k")])))))
+
+te_B2_check <- cached(here::here(paste0("cache/te_B2check_pHmin_pHbreadth_",
+                                        paste(te_litter_vars, collapse = "_"),
+                                        "_perm", te_nperm, ".rds")), {
+  expand_grid(trait = names(te_traits_check), variable = te_litter_vars) |>
+    purrr::pmap(\(trait, variable) {
+      res <- te_max_test_lmer(trait,
+                              terms = paste0("z_", variable, c("_site_mean", "_within")),
+                              covariates = character(0), data = te_samples_litt_check,
+                              traits = te_trait_mat_check)
+      res$table$variable <- variable
+      res$variable <- variable
+      res
+    })
 })
-summary(fc_climvarsPCs)
-plot(fc_climvarsPCs)
 
-rlq_obj_climvarsPCs <- rlq(dR_climvarsPCs, dL_T, dQ_T, scannf = FALSE, nf = 2)
-summary(rlq_obj_climvarsPCs)
-plot(rlq_obj_climvarsPCs)
+te_B2_check_results <- purrr::map_dfr(te_B2_check, "table") |>
+  dplyr::mutate(level = if_else(grepl("_site_mean$", predictor), "among sites", "within sites"),
+                p_max = pmax(p_row, p_col),
+                q_BH  = p.adjust(p_max, method = "BH")) |>
+  dplyr::select(response, variable, level, estimate, se, df, statistic, p_row, p_col, p_max, q_BH)
 
-fc_climvars_only <- cached(here::here("cache/fc_climvars_only.rds"), {
-  ade4::fourthcorner(preRL_climvars_only, as.data.frame(L_prop_T), Q_T, modeltype = 6, nrepet = 9999)
+te_B2_check_results |>
+  dplyr::mutate(across(c(p_row, p_col, p_max, q_BH), te_fmt_p)) |>
+  kable(digits = 4, caption = paste0("Check: pH min / pH breadth CWMs ~ litter variable, ",
+                                     "max test, BH across ", nrow(te_B2_check_results), " tests"))
+
+te_B2_check_results |>
+  write.csv(file.path(te_out_tables, "analysis_B2_check_pHmin_pHbreadth_maxtest.csv"), row.names = FALSE)
+```
+
+#### Sensitivity: B2 adjusted for climate PC1 + PC2
+
+Climate could drive both litter chemistry and community composition.
+Among the 30 sites, PC1 correlates with site-mean litter pH (r = −0.42)
+and PC2 with site-mean lignin (r = −0.33), and both correlate with the
+pH CWMs (r ≈ 0.3–0.4). The main B2 models are therefore refitted with
+both climate PCs as site-level covariates. Both are included as one
+pre-specified climate adjustment, rather than choosing one. Climate is
+constant within sites, so the within-site estimates cannot change; only
+the among-site terms are informative. BH is applied within these 12
+tests, using the same permutation indices.
+
+```{r te-analysis-B2-clim, message=FALSE, warning=FALSE}
+te_samples_litt_clim <- te_samples_litt |>
+  left_join(te_sites |> dplyr::select(site, z_PC1.clim, z_PC2.clim), by = "site")
+stopifnot(identical(te_samples_litt_clim$sampleID, rownames(te_W)), !anyNA(te_samples_litt_clim))
+
+te_B2_clim <- cached(here::here(paste0("cache/te_B2clim_PC1_PC2_",
+                                       paste(te_litter_vars, collapse = "_"),
+                                       "_perm", te_nperm, ".rds")), {
+  expand_grid(trait = c("pHopt_k", "pHmax_k"), variable = te_litter_vars) |>
+    purrr::pmap(\(trait, variable) {
+      res <- te_max_test_lmer(trait,
+                              terms = paste0("z_", variable, c("_site_mean", "_within")),
+                              covariates = c("z_PC1.clim", "z_PC2.clim"),
+                              data = te_samples_litt_clim)
+      res$table$variable <- variable
+      res$variable <- variable
+      res
+    })
 })
-summary(fc_climvars_only)
-plot(fc_climvars_only)
 
-rlq_obj_climvars_only <- rlq(dR_climvars_only, dL_T, dQ_T, scannf = FALSE, nf = 2)
-summary(rlq_obj_climvars_only)
-plot(rlq_obj_climvars_only)
+te_B2_clim_results <- purrr::map_dfr(te_B2_clim, "table") |>
+  dplyr::filter(role == "test") |>
+  dplyr::mutate(level = if_else(grepl("_site_mean$", predictor), "among sites", "within sites"),
+                p_max = pmax(p_row, p_col),
+                q_BH  = p.adjust(p_max, method = "BH")) |>
+  dplyr::select(response, variable, level, estimate, se, df, statistic, p_row, p_col, p_max, q_BH) |>
+  dplyr::left_join(te_B2_results |>
+                     dplyr::select(response, variable, level, estimate_unadj = estimate,
+                                   se_unadj = se, p_max_unadj = p_max),
+                   by = c("response", "variable", "level")) |>
+  dplyr::mutate(shift_in_SE = (estimate - estimate_unadj) / se_unadj)
 
-fc_climvarsPC_G <- cached(here::here("cache/fc_climvarsPC_G.rds"), {
-  ade4::fourthcorner(preRL_G_T, as.data.frame(L_prop_T_G), Q_T, modeltype = 6, nrepet = 9999)
-})
-summary(fc_climvarsPC_G)
-plot(fc_climvarsPC_G)
+te_B2_clim_results |>
+  dplyr::select(response, variable, level, estimate_unadj, estimate, shift_in_SE,
+                p_max_unadj, p_max, q_BH) |>
+  dplyr::mutate(across(c(p_max_unadj, p_max, q_BH), te_fmt_p)) |>
+  kable(digits = 4,
+        col.names = c("Response", "Variable", "Level", "Estimate (B2)", "Estimate (+PC1+PC2)",
+                      "Shift (SE)", "p_max (B2)", "p_max (+PC1+PC2)", "q_BH (+PC1+PC2)"),
+        caption = paste0("Sensitivity: B2 adjusted for climate PC1 and PC2 ",
+                         "(max test, BH across ", nrow(te_B2_clim_results), " tests)"))
 
-rlq_obj_climvarsPCs_G <- rlq(dR_GT, dL_T_G, dQ_TG, scannf = FALSE, nf = 2)
-summary(rlq_obj_climvarsPCs_G)
-plot(rlq_obj_climvarsPCs_G)
+# Within-site terms should be near-orthogonal to the site-level climate covariates
+te_B2_clim_results |>
+  group_by(level) |>
+  dplyr::summarise(max_abs_shift_in_SE = max(abs(shift_in_SE)),
+                   max_abs_estimate_change = max(abs(estimate - estimate_unadj))) |>
+  kable(digits = 4, caption = "Largest change in B2 estimates after adding climate PC1 and PC2")
 
-fc_climvars_G <- cached(here::here("cache/fc_climvars_G.rds"), {
-  ade4::fourthcorner(preRL_climvars_only_G, as.data.frame(L_prop_T_G), Q_T, modeltype = 6, nrepet = 9999)
-})
-summary(fc_climvars_G)
-plot(fc_climvars_G)
+te_B2_clim_results |>
+  write.csv(file.path(te_out_tables, "analysis_B2_climPC_adjusted_maxtest.csv"), row.names = FALSE)
+```
 
+**Interpretation (values from the 2026-11-24 run).** Adjusting for
+climate leaves the B2 conclusions unchanged. Within-site estimates are
+identical, and every among-site estimate moves by less than 1 SE of the
+unadjusted fit. The largest shifts are both for pH opt: among-site
+lignin goes from −0.037 to −0.029 (0.92 SE) and among-site litter pH
+from −0.022 to −0.018 (0.41 SE), so part of their among-site signal is
+shared with climate. No test is supported (smallest q = 0.37). For pH
+opt with pH or lignin, the climate PCs and the litter site mean absorb
+all among-site variance, so the fits are singular (site SD = 0). Their
+among-site terms are then tested on about 75 residual df, as if the 80
+samples were independent, so p_row is anti-conservative for those two
+rows. Neither reaches significance anyway.
 
-rlq_obj_climvars_G <- rlq(dR_climvars, dL, dQ, scannf = FALSE, nf = 2)
-summary(rlq_obj_climvars)
-plot(rlq_obj_climvars)
+```{r te-figure-B2, fig.width=10, fig.height=6.5}
+te_litt_labels <- c(pH = "pH", lignin = "Lignin (%)", cellulose = "Cellulose (%)",
+                    hemicellulose = "Hemicellulose (%)", crude_protein = "Crude protein (%)")
 
+te_figB2_data <- purrr::map_dfr(te_litter_vars, \(v) {
+  among <- te_samples_litt |>
+    group_by(site, Ecosystem) |>
+    dplyr::summarise(x = dplyr::first(.data[[paste0(v, "_site_mean")]]),
+                     across(c(CWM_pHopt_k, CWM_pHmax_k), mean), .groups = "drop") |>
+    dplyr::mutate(level = "among sites")
+  within <- te_samples_litt |>
+    group_by(site) |>
+    dplyr::mutate(across(c(CWM_pHopt_k, CWM_pHmax_k), \(y) y - mean(y))) |>
+    ungroup() |>
+    dplyr::transmute(site, Ecosystem, x = .data[[paste0(v, "_within")]], CWM_pHopt_k, CWM_pHmax_k,
+                     level = "within sites")
+  bind_rows(among, within) |> dplyr::mutate(variable = v)
+}) |>
+  pivot_longer(c(CWM_pHopt_k, CWM_pHmax_k), names_to = "response", values_to = "y") |>
+  dplyr::mutate(response = factor(response, levels = c("CWM_pHopt_k", "CWM_pHmax_k")),
+                variable = factor(variable, levels = te_litter_vars))
 
+te_figB2_ann <- te_B2_results |>
+  dplyr::mutate(response = factor(response, levels = c("CWM_pHopt_k", "CWM_pHmax_k")),
+                variable = factor(variable, levels = te_litter_vars),
+                label = paste0("p_max = ", te_fmt_p(p_max), "\nBH p = ", te_fmt_p(q_BH)))
 
+te_fig_B2 <- ggplot(te_figB2_data, aes(x, y)) +
+  geom_smooth(method = "lm", formula = y ~ x, colour = "black", fill = "grey60", alpha = 0.2) +
+  geom_point(aes(colour = Ecosystem), size = 1.4, alpha = 0.85) +
+  geom_text(data = te_figB2_ann, aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.05, vjust = 1.2, size = 2.3, inherit.aes = FALSE) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.3))) +
+  scale_colour_manual(values = ecosystem_colors, name = "Ecosystem") +
+  ggh4x::facet_nested(response ~ variable + level, scales = "free", independent = "y",
+                      labeller = labeller(response = te_resp_labels, variable = te_litt_labels)) +
+  labs(x = "Litter variable (among: site mean; within: deviation from site mean)",
+       y = "CWM (among: site mean; within: site-centred)",
+       caption = "Points coloured by ecosystem. Lines: pooled OLS fits for display; inference uses the mixed model and p_max.") +
+  te_theme +
+  theme(strip.text = element_text(size = 7), axis.text = element_text(size = 6),
+        legend.position = "bottom")
+te_fig_B2
+ggsave(file.path(te_out_plots, "fig_B2_pH_traits_litter.png"), te_fig_B2,
+       width = 240, height = 165, units = "mm", dpi = 300, bg = "white")
+
+# Subclade-permutation null distributions for the B2 tests
+te_fig_null_B2 <- purrr::map_dfr(te_B2, \(res) {
+  purrr::map_dfr(rownames(res$null), \(term) tibble(
+    test = paste0(sub("CWM_", "", res$table$response[1]), " ~ ",
+                  sub("^z_", "", term)),
+    statistic = res$table$statistic[res$table$predictor == term],
+    null_t = res$null[term, ]))
+}) |>
+  ggplot(aes(null_t)) +
+  geom_histogram(bins = 60, fill = "grey70", colour = NA) +
+  geom_vline(aes(xintercept = statistic), colour = te_okabe[2], linewidth = 0.8) +
+  facet_wrap(~ test, scales = "free", ncol = 4) +
+  labs(x = "t statistic under trait permutation (9,999 permutations)", y = "Count",
+       caption = "Orange line: observed t. p_col is two-sided (|t|).") +
+  te_theme +
+  theme(strip.text = element_text(size = 7))
+
+te_fig_null_B2
+
+ggsave(file.path(te_out_plots, "fig_S2_null_distributions_litter.png"), te_fig_null_B2,
+       width = 240, height = 160, units = "mm", dpi = 300, bg = "white")
+```
+
+Per-trait version of the figure above: one figure per pH trait, rows =
+among / within sites, with x and y axes free in every panel.
+
+```{r te-figure-B2-per-trait, fig.width=8, fig.height=6}
+te_plot_B2_trait <- function(resp) {
+  d   <- te_figB2_data |> dplyr::filter(response == resp)
+  ann <- te_figB2_ann |> dplyr::filter(response == resp)
+  ggplot(d, aes(x, y)) +
+    geom_smooth(method = "lm", formula = y ~ x, colour = "black", fill = "grey60", alpha = 0.2) +
+    geom_point(aes(colour = Ecosystem), size = 1.7, alpha = 0.85) +
+    geom_text(data = ann, aes(x = -Inf, y = Inf, label = label),
+              hjust = -0.05, vjust = 1.2, size = 2.6, inherit.aes = FALSE) +
+    scale_x_continuous(n.breaks = 4) +
+    scale_y_continuous(expand = expansion(mult = c(0.05, 0.3))) +
+    scale_colour_manual(values = ecosystem_colors, name = "Ecosystem") +
+    ggh4x::facet_grid2(level ~ variable, scales = "free", independent = "all",
+                       labeller = labeller(variable = as_labeller(te_litt_labels,
+                                                                  default = label_wrap_gen(12)))) +
+    labs(title = te_resp_labels[[resp]],
+         x = "Litter variable (among: site mean; within: deviation from site mean)",
+         y = "CWM (among: site mean; within: site-centred)",
+         caption = "Points coloured by ecosystem. Lines: pooled OLS fits for display; inference uses the mixed model and p_max.") +
+    te_theme +
+    theme(axis.text = element_text(size = 7), legend.position = "bottom")
+}
+
+te_fig_B2_pHopt <- te_plot_B2_trait("CWM_pHopt_k")
+te_fig_B2_pHmax <- te_plot_B2_trait("CWM_pHmax_k")
+te_fig_B2_pHopt
+te_fig_B2_pHmax
+
+ggsave(file.path(te_out_plots, "fig_B2_pHopt_litter.png"), te_fig_B2_pHopt,
+       width = 200, height = 150, units = "mm", dpi = 300, bg = "white")
+ggsave(file.path(te_out_plots, "fig_B2_pHmax_litter.png"), te_fig_B2_pHmax,
+       width = 200, height = 150, units = "mm", dpi = 300, bg = "white")
+```
+
+Combined figure: Analysis A (trait-matched climate predictors) above
+Analysis B2 (pH traits × litter variables), with a shared ecosystem
+legend. Each panel keeps the annotation of its own analysis. In panel A,
+q is BH across the 6 trait-matched tests; in panel B, q is BH across the
+12 B2 tests.
+
+```{r te-figure-A-B2-combined, fig.width=10.6, fig.height=10}
+te_fig_A_B2 <- (te_fig_A3 + labs(caption = NULL)) /
+  (te_fig_B2 + labs(caption = NULL)) +
+  patchwork::plot_layout(guides = "collect", heights = c(1, 1.25)) +
+  patchwork::plot_annotation(
+    tag_levels = "A",
+    #caption = paste(
+    #  "Points coloured by ecosystem. Lines and bands: OLS fits with naive 95% CIs, for display only.",
+    #  "(A) Site means (n = 30); inference uses p_max from the site-level max test; q = BH across the 6 trait-matched tests.",
+    #  "(B) Among sites: site means; within sites: site-centred values (n = 80 samples);",
+    #  "inference uses the mixed model and p_max; q = BH across the 12 B2 tests.",
+    #  sep = "\n")
+  ) &
+  theme(legend.position = "bottom", plot.caption = element_text(hjust = 0, size = 7),
+        strip.text = element_text(size = 7.5), axis.text = element_text(size = 6.5)) &
+  # identical legend keys in both panels so guides = "collect" merges them
+  guides(colour = guide_legend(override.aes = list(size = 2.2, alpha = 1), nrow = 1))
+te_fig_A_B2
+ggsave(file.path(te_out_plots, "fig_A_B2_combined.png"), te_fig_A_B2,
+       width = 270, height = 255, units = "mm", dpi = 300, bg = "white")
+```
+
+### Trait spread across subclades vs spread of the CWMs
+
+For scale: the CWMs vary much less than the subclade trait values they are
+built from.
+
+```{r te-trait-spread}
+tibble(trait = colnames(te_trait_mat),
+       subclade_range = apply(te_trait_mat, 2, \(v) diff(range(v))),
+       subclade_sd    = apply(te_trait_mat, 2, sd),
+       site_cwm_sd    = purrr::map_dbl(trait, \(t) sd(te_sites[[paste0("CWM_", t)]])),
+       sample_cwm_sd  = purrr::map_dbl(trait, \(t) sd(te_samples[[paste0("CWM_", t)]]))) |>
+  kable(digits = 3, caption = "Trait spread across the 14 subclades vs spread of the CWMs")
+```
+
+### Supplementary Table S4: main results
+
+The primary tests with estimates, SEs and both sides of the max test. Thermal
+family (6 tests): site-mean CWM Topt and CTmax ~ MAT, BIO10, BIO5 (Analysis A).
+Litter family (12 tests): CWM pH opt and pH max ~ pH, lignin, cellulose, each
+split into among-site and within-site terms (Analysis B2). BH is applied within
+each family, never pooled. Predictors were z-scored (climate across the 30 sites;
+litter terms across the 80 samples), so estimates are per SD of the predictor.
+Everything is read from `te_A_results` and `te_B2_results`; no permutations are
+re-run.
+
+```{r te-table-S4}
+te_fmt_est <- function(x) sprintf("%.3f", round(x, 3) + 0)
+# Two significant figures, or "< 0.001" (also used for Table S5)
+te_fmt_p2 <- function(p) {
+  ifelse(is.na(p), NA_character_,
+         ifelse(p < 0.001, "< 0.001", formatC(p, digits = 2, format = "g", flag = "#")))
+}
+
+te_S4_num <- dplyr::bind_rows(
+  te_A_results |>
+    dplyr::mutate(analysis = "Thermal CWMs vs climate (site level, n = 30)",
+                  response_raw = response, predictor_raw = predictor,
+                  response = unname(te_resp_labels[response]),
+                  level = NA_character_, df = nrow(te_sites) - 2, q = q_BH,
+                  rk_resp = match(response_raw, c("CWM_Topt", "CWM_ctmax")),
+                  rk_pred = match(predictor_raw, names(te_A_preds)), rk_level = 1L),
+  te_B2_results |>
+    dplyr::mutate(analysis = "pH CWMs vs litter chemistry (n = 80 samples, 30 sites)",
+                  response_raw = response, predictor_raw = variable,
+                  response = unname(te_resp_labels[response]),
+                  predictor = unname(te_litt_labels[variable]), q = q_BH,
+                  rk_resp = match(response_raw, c("CWM_pHopt_k", "CWM_pHmax_k")),
+                  rk_pred = match(variable, te_litter_vars),
+                  rk_level = match(level, c("among sites", "within sites")))
+) |>
+  # thermal family first, then litter; fixed order within each
+  dplyr::arrange(desc(startsWith(analysis, "Thermal")), rk_resp, rk_pred, rk_level) |>
+  dplyr::select(analysis, response, predictor, level, estimate, se, df, p_row, p_col,
+                p_max, q, response_raw, predictor_raw) |>
+  dplyr::mutate(binding = if_else(p_row >= p_col, "p_row", "p_col"))
+stopifnot(nrow(te_S4_num) == 18, sum(startsWith(te_S4_num$analysis, "Thermal")) == 6)
+
+# Check: p_max and q must equal the annotations on the combined figure (panels A, B)
+te_fig_lab <- \(p) p$layers[[length(p$layers)]]$data
+te_chk_A <- te_fig_lab(te_fig_A3) |>
+  dplyr::transmute(key = paste(response, predictor), label_fig = label)
+te_chk_B <- te_fig_lab(te_fig_B2) |>
+  dplyr::transmute(key = paste(response, variable, level), label_fig = label)
+te_chk <- te_S4_num |>
+  dplyr::mutate(thermal = startsWith(analysis, "Thermal"),
+                key = if_else(thermal, paste(response_raw, predictor_raw),
+                              paste(response_raw, predictor_raw, level)),
+                label_tab = NA_character_) |>
+  # te_fmt_p formats a vector jointly, so build the labels per family as the figures do
+  group_by(thermal) |>
+  dplyr::mutate(label_tab = if_else(thermal,
+                                    paste0("p_max = ", te_fmt_p(p_max), ", q = ", te_fmt_p(q)),
+                                    paste0("p_max = ", te_fmt_p(p_max), "\nq = ", te_fmt_p(q)))) |>
+  ungroup() |>
+  # figures label the BH-adjusted value "BH p"; same quantity as q here
+  dplyr::left_join(dplyr::bind_rows(te_chk_A, te_chk_B) |>
+                     dplyr::mutate(label_fig = sub("BH p = ", "q = ", label_fig, fixed = TRUE)),
+                   by = "key")
+stopifnot(!anyNA(te_chk$label_fig), all(te_chk$label_fig == te_chk$label_tab))
+
+te_tab_S4 <- te_S4_num |>
+  dplyr::transmute(analysis, response, predictor, level = tidyr::replace_na(level, ""),
+                   estimate = te_fmt_est(estimate), SE = te_fmt_est(se), df = sprintf("%.1f", df),
+                   p_row = te_fmt_p2(p_row), p_col = te_fmt_p2(p_col),
+                   p_max = te_fmt_p2(p_max), `BH p` = te_fmt_p2(q))
+stopifnot(!anyNA(te_tab_S4))
+
+te_S4_caption <- paste(
+  "Table S4. Results of the tests of community-weighted mean (CWM) traits against",
+  "environmental predictors.",
+  "Analysis: thermal CWMs (Topt, CTmax) vs climate (6 tests) or pH CWMs (pH opt, pH max) vs litter chemistry (12 tests).",
+  "Response: CWM trait. Predictor: environmental variable.",
+  "Level: among-site or within-site term (litter models only).",
+  "Estimate and SE: change in the CWM per SD of the predictor (°C for Topt and CTmax; pH units for pH opt and pH max).",
+  "df: degrees of freedom.",
+  "p_row: p-value from the environment side. p_col: p-value from the trait side.",
+  "p_max: the larger of p_row and p_col.",
+  "BH p: Benjamini-Hochberg-adjusted p_max within each analysis.")
+
+kable(te_tab_S4, caption = te_S4_caption)
+te_S4_num |> dplyr::count(analysis, binding)
+
+write.csv(te_tab_S4, file.path(te_out_tables, "table_S4_main_results.csv"), row.names = FALSE)
+```
+
+### Supplementary Table S5: sensitivity analyses
+
+Two sensitivity analyses, each corrected within its own family: (1) site-mean
+lignin as the sole predictor of the thermal CWMs (site-level max test; BH across
+these 2 tests), and (2) the B2 litter models with climate PC1 and PC2 added as
+site-level covariates (max test; BH across these 12 tests, separately from the
+main B2 family). For (2), p-values refer to the adjusted fit. p-values are given
+to two significant figures.
+
+```{r te-table-S5}
+te_tab_S5 <- dplyr::bind_rows(
+  te_A_lig |>
+    dplyr::transmute(analysis = "Lignin as sole predictor (site level, n = 30)",
+                     response = unname(te_resp_labels[response]), predictor = "Lignin",
+                     level = NA_character_, p_row, p_col, p_max, `BH p` = q_BH),
+  te_B2_clim_results |>
+    dplyr::transmute(analysis = "Litter + climate PC1 and PC2 (n = 80 samples, 30 sites)",
+                     response = unname(te_resp_labels[response]),
+                     predictor = unname(te_litt_labels[variable]),
+                     level, p_row, p_col, p_max, `BH p` = q_BH)
+) |>
+  dplyr::mutate(across(c(p_row, p_col, p_max, `BH p`), te_fmt_p2),
+                level = tidyr::replace_na(level, ""))
+stopifnot(nrow(te_tab_S5) == 14, !anyNA(te_tab_S5))
+
+te_S5_footnote <- paste(
+  "The lignin-as-sole-predictor rows show that an association that is strong on the",
+  "environment side (p_row) disappears under the trait permutation (p_col),",
+  "demonstrating the inflation that the max test corrects. They are exploratory.",
+  "p_row: site-permutation p-value (lignin rows) or Satterthwaite p-value (litter rows);",
+  "p_col: trait-permutation p-value (9,999 permutations); p_max = max(p_row, p_col);",
+  "BH p: Benjamini-Hochberg-adjusted p_max across the 2 lignin tests or across the 12 climate-adjusted litter tests.")
+
+kable(te_tab_S5, caption = paste("Table S5. Sensitivity analyses.", te_S5_footnote))
+
+write.csv(te_tab_S5, file.path(te_out_tables, "table_S5_sensitivity.csv"), row.names = FALSE)
+writeLines(te_S5_footnote, file.path(te_out_tables, "table_S5_footnote.txt"))
+```
+
+*Footnote.* The lignin-as-sole-predictor rows show that an association that is
+strong on the environment side disappears under the trait permutation,
+demonstrating the inflation that the max test corrects.
+
+### Supplementary: subclade-permutation null distributions
+
+```{r te-figure-null, fig.width=10, fig.height=7}
+te_null_df <- bind_rows(
+  te_A_results |>
+    dplyr::transmute(test = paste0("A: ", sub("CWM_", "", response), " ~ ", predictor),
+                     statistic, null_col),
+  purrr::imap_dfr(te_B, \(res, tr) {
+    tibble(test = paste0("B: ", tr, " ~ ", gsub("_", " ", sub("^z_", "", rownames(res$null)))),
+           statistic = res$table$statistic[match(rownames(res$null), res$table$predictor)],
+           null_col = purrr::map(rownames(res$null), \(term) res$null[term, ]))
+  })
+) |>
+  unnest(null_col)
+
+te_fig_null <- ggplot(te_null_df, aes(null_col)) +
+  geom_histogram(bins = 60, fill = "grey70", colour = NA) +
+  geom_vline(aes(xintercept = statistic), colour = te_okabe[2], linewidth = 0.8) +
+  facet_wrap(~ test, scales = "free", ncol = 4) +
+  labs(x = "t statistic under trait permutation (9,999 permutations)", y = "Count",
+       caption = "Orange line: observed t. p_col is two-sided (|t|).") +
+  te_theme +
+  theme(strip.text = element_text(size = 7))
+te_fig_null
+ggsave(file.path(te_out_plots, "fig_S_null_distributions.png"), te_fig_null,
+       width = 250, height = 180, units = "mm", dpi = 300, bg = "white")
+```
+
+### Export supporting tables for the report
+
+```{r te-export-report-tables}
+# Sample attrition (94 -> 80)
+te_low_cov_tab <- subclades_Ab_md |>
+  dplyr::filter(!as.character(Row.names) %in% te_samples$sampleID,
+                as.character(Row.names) %in% te_ids_counts,
+                !as.character(Row.names) %in% te_no_chem$SampleID,
+                Subclade %in% unique(cwm_subclade$Subclade), Abundance >= 0.005) |>
+  group_by(Row.names) |>
+  dplyr::summarise(coverage = sum(Abundance), .groups = "drop")
+tibble(
+  step    = c("Samples with Curtobacterium subclade counts",
+              "Removed (08_dbrda.Rmd): no cellulose/hemicellulose/lignin data",
+              "Removed (11_traits.Rmd): trait coverage < 80%",
+              "Samples analysed"),
+  n       = c(length(te_ids_counts), -nrow(te_no_chem), -nrow(te_low_cov_tab), nrow(te_samples)),
+  samples = c("", paste(te_no_chem$SampleID, collapse = ", "),
+              paste0(te_low_cov_tab$Row.names, " (coverage = ", round(te_low_cov_tab$coverage, 3), ")"), "")
+) |>
+  write.csv(file.path(te_out_tables, "data_sample_attrition.csv"), row.names = FALSE)
+
+# Subclade trait values used for the CWMs
+as_tibble(te_trait_mat, rownames = "subclade") |>
+  write.csv(file.path(te_out_tables, "data_subclade_traits.csv"), row.names = FALSE)
+
+# Site summary (n = 30)
+te_samples |>
+  group_by(site) |>
+  dplyr::summarise(n_samples = n(),
+                   litter_types = paste(sort(unique(Litter_type)), collapse = "/"),
+                   .groups = "drop") |>
+  left_join(te_sites |> dplyr::select(site, MAT, BIO10 = T_WarmQ, BIO5 = T_MaxWarmMo,
+                                      PC1.clim, PC2.clim, pH_site_mean, LCI_site_mean,
+                                      starts_with("CWM_")),
+            by = "site") |>
+  write.csv(file.path(te_out_tables, "data_site_summary.csv"), row.names = FALSE)
+
+# CWM as originally built (sum of shares x trait, not rescaled) vs rescaled CWM
+te_rescale_cmp <- te_samples |>
+  dplyr::select(sampleID, MAT, lignin, all_of(paste0("CWM_", names(te_traits)))) |>
+  left_join(cwm_all |> dplyr::select(sampleID, trait_coverage), by = "sampleID")
+purrr::map_dfr(names(te_traits), \(tr) {
+  rescaled   <- te_rescale_cmp[[paste0("CWM_", tr)]]
+  unscaled   <- rescaled * te_rescale_cmp$trait_coverage
+  purrr::map_dfr(list(`not rescaled` = unscaled, rescaled = rescaled), \(y) tibble(
+    min = min(y), max = max(y),
+    r_coverage = cor(y, te_rescale_cmp$trait_coverage),
+    r_MAT      = cor(y, te_rescale_cmp$MAT),
+    r_lignin   = cor(y, te_rescale_cmp$lignin)), .id = "CWM_version") |>
+    dplyr::mutate(trait = tr, .before = 1)
+}) |>
+  write.csv(file.path(te_out_tables, "data_cwm_rescaling_comparison.csv"), row.names = FALSE)
+
+# Among-site share of variance for all five litter variables (from Step 4b)
+te_icc_litt |>
+  write.csv(file.path(te_out_tables, "diag_litter_ICC_all_vars.csv"), row.names = FALSE)
+
+summary(te_rescale_cmp$trait_coverage)
+```
+
+```{r te-export-sample-level}
+# Sample-level table (n = 80) for the report: CWMs, site, litter decomposition
+te_samples_litt |>
+  dplyr::select(sampleID, site, all_of(paste0("CWM_", names(te_traits))),
+                all_of(te_litter_vars_all), ends_with("_site_mean"), ends_with("_within"),
+                -starts_with("z_")) |>
+  left_join(te_samples |> dplyr::select(sampleID, Litter_type, LCI, LCI_site_mean, LCI_within),
+            by = "sampleID") |>
+  left_join(cwm_all |> dplyr::select(sampleID, trait_coverage), by = "sampleID") |>
+  write.csv(file.path(te_out_tables, "data_sample_level.csv"), row.names = FALSE)
+```
+
+### Summary (values from the 2026-12-02 run)
+
+**Simple CWM regressions (descriptive).** In the per-sample OLS fits (n =
+80; samples treated as independent, no trait permutation), the thermal
+CWMs are unrelated to every climate predictor (Topt and CTmax vs MAT,
+PC1, PC2, T Iso, T Diurn: p ≥ 0.11, adj. R² ≤ 0.02). The pH CWMs track
+litter chemistry, most strongly lignin (pH opt: adj. R² = 0.27, p <
+1e-6; pH max: adj. R² = 0.14, p = 0.0004). These fits ignore both site
+non-independence and fixed-trait inflation, so they are not used for
+inference; the max tests below are.
+
+**Temperature traits × climate (Analysis A).** None of the 6 tests is
+supported: p_max = 0.54–0.94 and q = 0.94 for all. Estimated slopes are
+small (at most 0.16 °C of CWM per SD of the predictor). In every test
+the trait-permutation p-value is larger than the site-permutation
+p-value. The trait-permutation null distributions are much wider than a
+t distribution, which is the inflation the max test guards against. With
+30 sites and 14 subclades this is inconclusive: the data cannot detect
+an effect of this size, which is not the same as showing there is none.
+In the exploratory lignin test, site-mean lignin is negatively associated
+with both thermal CWMs on the site side (p_row = 0.010 Topt, 0.006
+CTmax) but not on the subclade side (p_col = 0.39, 0.34; q = 0.39).
+
+**pH traits × litter chemistry (Analysis B).** Neither among-site nor
+within-site litter pH is supported for CWM pH opt or pH max: p_max =
+0.33–0.88 and q ≥ 0.78. The LCI covariate is negatively associated with
+both pH CWMs (Satterthwaite p ≈ 0.01). It was not permutation-tested and
+is not a hypothesis test. Dropping LCI shifts both pH_site_mean
+estimates by about 1 SE (pH opt: −0.011 to −0.022; pH max: −0.005 to
+−0.040), so site-mean pH and site-mean LCI share variance. pH_within is unaffected, because it is orthogonal to
+site-level covariates by construction.
+
+**pH traits × each litter variable (Analysis B2; pH, lignin and
+cellulose).** None of the 12 tests survives BH
+correction (q ≥ 0.36). Several associations are strong on the site side
+but not on the subclade side. Lignin is the clearest case: for pH opt,
+Satterthwaite p = 0.0002 (among sites) and 0.001 (within sites), but the
+trait-permutation p is 0.08 and 0.21; for pH max, among-site lignin
+gives p = 0.003 versus 0.25. Within-site cellulose shows the same
+pattern for pH opt (p = 0.0008 versus 0.09). So the lignin–pH-CWM
+relationship seen in the simple CWM regressions cannot be
+distinguished from what random traits would produce given how subclade
+composition tracks litter chemistry. The closest result is pH opt \~
+site-mean litter pH (p_max = 0.053, negative; q = 0.36), consistent with
+Analysis B. Cellulose varies entirely within sites (ICC ≈ 0), so its
+among-site term rests on site averages of within-site noise.
+
+**pH min and pH breadth (B2 check).** None of the 12 tests is supported
+(q ≥ 0.76). The only nominal site-side signals, pH min ~ within-site
+lignin (p_row = 0.005) and pH breadth ~ among-site lignin (p_row =
+0.03), disappear under the trait permutation (p_col = 0.31 and 0.49).
+
+**Climate adjustment (B2).** Adding climate PC1 and PC2 as site-level
+covariates shifted the among-site B2 estimates by less than 1 SE
+(largest: lignin on CWM pH opt, −0.037 to −0.029), left the within-site
+estimates unchanged, and no test was supported after BH correction (q ≥
+0.37).
+
+**Separating climate and litter pH.** Site-mean litter pH is only weakly
+correlated with MAT, BIO10 and BIO5, so the climate and litter-pH
+questions can be read separately for those predictors. Climate PC1
+correlates with site-mean pH (r = −0.42, p = 0.02), and site-mean lignin
+tends to be lower at warmer sites (r = −0.34 to −0.41 with MAT, BIO10
+and BIO5), so the PC1 + PC2-adjusted B2 models are the relevant check
+for climate confounding of the litter results.
+
+**Overall.** The data do not support CWM shifts in thermal traits along
+the climate gradient, or in pH traits along litter pH, once fixed-trait
+inflation and site non-independence are accounted for. Given 14
+subclades and 30 sites, these results are inconclusive rather than
+evidence of no trait–environment matching.
+
+## Heat stress by climate profile
+
+Climate profiles (Cold/Warm × stable/variable) and their warmest-month
+hourly temperature distributions come from `03_climate.Rmd`. The warmest
+month is the month that defines BIO5, and the distribution is
+reconstructed from PRISM tmin/tmax assuming a sinusoidal diurnal cycle.
+
+Thermal performance curves (TPCs) are the Sharpe–Schoolfield (full) fits
+from `projects/curto_phys_assays/R/temp/01_temp_performance_curves.Rmd`, exported
+as predicted growth rate on each curve's grid over the assayed range
+(4–46 °C), with the same run exclusions as the parameter table. Each
+curve is interpolated to a common 0.5 °C grid, runs of the same strain
+are averaged, and strains are averaged within subclade (each strain
+weighted equally). Curves are converted to relative performance P(T) =
+r(T) / max r. Outside the assayed range, P below 4 °C is held at its 4
+°C value and P above 46 °C is set to 0.
+
+Heat-stress metrics per subclade × profile, integrated over the
+warmest-month distribution f(T):
+
+- `exp_perf`: expected relative performance, ∫ P(T) f(T) dT.
+- `heat_loss`: share of potential growth lost to supra-optimal
+  temperatures, ∫ over T \> Topt of (1 − P(T)) f(T) dT. The remainder, 1
+  − exp_perf − heat_loss, is lost to sub-optimal (cool) temperatures.
+- `p_above_topt`: share of warmest-month hours above Topt.
+- `p_heat_limited`: share of hours above Topt with P(T) \< 0.5.
+- `tsm95`: thermal safety margin, CTmax − 95th percentile of f(T), using
+  the subclade median CTmax from the parameter table (CTmax is often
+  beyond 46 °C, so it can't be read off the curves).
+
+Topt is the peak of the subclade mean curve. Community-level values
+weight subclades by their mean relative abundance across the profile's
+samples (the same weights `te_W` used for the CWMs, n = 80 samples).
+These are descriptive; no test is run.
+
+```{r hs-data}
+hs_profiles <- readRDS(here::here("results/rds/climate_profiles.rds"))
+hs_density  <- readRDS(here::here("results/rds/climate_profile_temp_density.rds")) |>
+  dplyr::filter(period == "Warmest month (BIO5)") |>
+  dplyr::select(-period)
+hs_profile_levels <- levels(hs_profiles$profile)
+hs_profile_colors <- setNames(c("#2166AC", "#67A9CF", "#EF8A62", "#B2182B"), hs_profile_levels)
+
+# Written by projects/curto_phys_assays/R/temp/01_temp_performance_curves.Rmd ("export fitted curves")
+hs_tpc_file <- here::here("projects", "curto_phys_assays", "output", "temp",
+                          "temp_curve_predictions_ssfull.txt")
+if (!file.exists(hs_tpc_file)) {
+  stop("Missing ", hs_tpc_file, ": re-run 01_temp_performance_curves.Rmd in curto_phys_assays.")
+}
+hs_tpc_export <- read.table(hs_tpc_file, header = TRUE, sep = "\t")
+# Main analysis: same curve set as the parameter table (2024-01-14 runs excluded)
+hs_tpc_raw <- hs_tpc_export |>
+  dplyr::filter(in_params_table) |>
+  dplyr::select(strain, strain.date, temp, best_fitted)
+
+# Subclade assignment as in traits_subclade (master_md), restricted to the
+# 14 trait-covered subclades used for the CWMs
+hs_tpc_raw <- hs_tpc_raw |>
+  inner_join(master_md |> dplyr::distinct(Name, subclade), by = c("strain" = "Name")) |>
+  dplyr::filter(subclade %in% colnames(te_W))
+stopifnot(setequal(unique(hs_tpc_raw$subclade), colnames(te_W)))
+
+# Curve -> common grid -> strain (mean over runs) -> subclade (mean over strains)
+hs_tgrid <- seq(4, 46, by = 0.5)
+hs_tpc_strain <- hs_tpc_raw |>
+  group_by(subclade, strain, strain.date) |>
+  group_modify(\(df, key) tibble(temp = hs_tgrid,
+                                 r = approx(df$temp, df$best_fitted, xout = hs_tgrid)$y)) |>
+  group_by(subclade, strain, temp) |>
+  dplyr::summarise(r = mean(r), .groups = "drop")
+
+hs_tpc <- hs_tpc_strain |>
+  group_by(subclade, temp) |>
+  dplyr::summarise(r = mean(r, na.rm = TRUE), n_strains = sum(!is.na(r)), .groups = "drop") |>
+  group_by(subclade) |>
+  dplyr::mutate(perf = pmax(r, 0) / max(r, na.rm = TRUE),
+                topt_curve = temp[which.max(r)]) |>
+  ungroup()
+stopifnot(!anyNA(hs_tpc$perf))
+
+# Subclade summary: curve Topt plus parameter-table medians for comparison
+hs_traits <- hs_tpc |>
+  dplyr::distinct(subclade, topt_curve) |>
+  left_join(hs_tpc_strain |> dplyr::distinct(subclade, strain) |> dplyr::count(subclade, name = "n_strains_curves"),
+            by = "subclade") |>
+  left_join(traits_subclade |> dplyr::select(subclade, topt_param = topt_est, ctmax = ctmax_est),
+            by = "subclade")
+hs_traits |> dplyr::arrange(topt_curve)
+
+# Sample -> plot (reserve_code-Litter_type) -> climate profile
+hs_sample_profile <- te_meta |>
+  dplyr::filter(SampleID %in% rownames(te_W)) |>
+  dplyr::transmute(sampleID = SampleID,
+                   reserve_litter = paste(reserve_code, Litter_type, sep = "-")) |>
+  left_join(hs_profiles |> dplyr::select(reserve_litter, profile), by = "reserve_litter")
+stopifnot(nrow(hs_sample_profile) == nrow(te_W), !anyNA(hs_sample_profile$profile))
+
+# Mean subclade share per profile (rows of te_W sum to 1, so weights sum to 1 per profile)
+hs_weights <- as_tibble(te_W, rownames = "sampleID") |>
+  pivot_longer(-sampleID, names_to = "subclade", values_to = "w") |>
+  inner_join(hs_sample_profile |> dplyr::select(sampleID, profile), by = "sampleID") |>
+  group_by(profile, subclade) |>
+  dplyr::summarise(w = mean(w), n_samples = n(), .groups = "drop")
+
+hs_sample_profile |> dplyr::count(profile, name = "n_samples")
+```
+
+```{r hs-metrics}
+hs_dx <- diff(hs_density$temp[1:2])
+
+# Normalise so each profile's density integrates to exactly 1 on the grid
+hs_density <- hs_density |>
+  group_by(profile) |>
+  dplyr::mutate(density = density / (sum(density) * hs_dx),
+                cdf = cumsum(density) * hs_dx) |>
+  ungroup()
+
+# Share of warmest-month hours outside the assayed range (where P is extrapolated)
+hs_density |>
+  group_by(profile) |>
+  dplyr::summarise(p_below_4C  = sum(density[temp < min(hs_tgrid)]) * hs_dx,
+                   p_above_46C = sum(density[temp > max(hs_tgrid)]) * hs_dx,
+                   .groups = "drop")
+
+hs_q95 <- hs_density |>
+  group_by(profile) |>
+  dplyr::summarise(q95 = temp[which(cdf >= 0.95)[1]], .groups = "drop")
+
+# Subclade curves evaluated on the density grid
+hs_perf_on_grid <- hs_tpc |>
+  group_by(subclade) |>
+  group_modify(\(df, key) {
+    tibble(temp = unique(hs_density$temp),
+           perf = approx(df$temp, df$perf, xout = unique(hs_density$temp),
+                         yleft = df$perf[1], yright = 0)$y)
+  }) |>
+  ungroup()
+
+hs_subclade <- hs_density |>
+  inner_join(hs_perf_on_grid, by = "temp", relationship = "many-to-many") |>
+  left_join(hs_traits, by = "subclade") |>
+  group_by(profile, subclade, n_strains_curves, topt_curve, ctmax) |>
+  dplyr::summarise(exp_perf       = sum(perf * density) * hs_dx,
+                   heat_loss      = sum(((1 - perf) * density)[temp > topt_curve]) * hs_dx,
+                   p_above_topt   = sum(density[temp > topt_curve]) * hs_dx,
+                   p_heat_limited = sum(density[temp > topt_curve & perf < 0.5]) * hs_dx,
+                   .groups = "drop") |>
+  left_join(hs_q95, by = "profile") |>
+  dplyr::mutate(tsm95 = ctmax - q95) |>
+  left_join(hs_weights |> dplyr::select(profile, subclade, w), by = c("profile", "subclade"))
+
+hs_community <- hs_subclade |>
+  group_by(profile) |>
+  dplyr::summarise(across(c(exp_perf, heat_loss, p_above_topt, p_heat_limited, tsm95),
+                          \(x) sum(w * x)),
+                   .groups = "drop") |>
+  dplyr::mutate(cold_loss = 1 - exp_perf - heat_loss, .after = heat_loss) |>
+  left_join(hs_sample_profile |> dplyr::count(profile, name = "n_samples"), by = "profile") |>
+  left_join(hs_q95, by = "profile") |>
+  dplyr::relocate(n_samples, q95, .after = profile)
+
+hs_community |>
+  dplyr::mutate(across(c(exp_perf, heat_loss, cold_loss, p_above_topt, p_heat_limited), \(x) round(x, 3)),
+                across(c(q95, tsm95), \(x) round(x, 1))) |>
+  kable(caption = "Community-weighted heat stress in the warmest month, by climate profile")
+
+write.csv(hs_subclade, file.path(te_out_tables, "heat_stress_subclade_by_profile.csv"), row.names = FALSE)
+write.csv(hs_community, file.path(te_out_tables, "heat_stress_community_by_profile.csv"), row.names = FALSE)
+```
+
+```{r hs-figure, fig.width=12, fig.height=8}
+# Community TPC = abundance-weighted mean of subclade curves within each profile
+hs_curves_comm <- hs_tpc |>
+  dplyr::select(subclade, temp, perf) |>
+  inner_join(hs_weights |> dplyr::select(profile, subclade, w), by = "subclade",
+             relationship = "many-to-many") |>
+  group_by(profile, temp) |>
+  dplyr::summarise(perf = sum(w * perf), .groups = "drop")
+
+# Density drawn on the performance scale (0-1) with a secondary axis
+hs_dens_max <- max(hs_density$density)
+
+hs_fig_tpc <- ggplot() +
+  geom_area(data = hs_density, aes(temp, density / hs_dens_max),
+            fill = "grey80", colour = "grey55", linewidth = 0.3) +
+  geom_line(data = hs_tpc, aes(temp, perf, group = subclade),
+            colour = "grey35", linewidth = 0.3, alpha = 0.5) +
+  geom_line(data = hs_curves_comm, aes(temp, perf, colour = profile), linewidth = 1.2) +
+  facet_wrap(~profile, nrow = 1) +
+  scale_colour_manual(values = hs_profile_colors, guide = "none") +
+  scale_y_continuous(name = "Relative performance",
+                     sec.axis = sec_axis(\(x) x * hs_dens_max,
+                                         name = "Warmest-month probability density")) +
+  coord_cartesian(xlim = c(0, 50)) +
+  labs(x = "Temperature (\u00b0C)",
+       caption = paste("Grey area: warmest-month hourly temperature distribution.",
+                       "Thin grey: subclade mean Sharpe\u2013Schoolfield TPCs (4\u201346 \u00b0C).",
+                       "Coloured: abundance-weighted community TPC.")) +
+  te_theme
+
+hs_fig_heat <- hs_subclade |>
+  dplyr::mutate(subclade = fct_reorder(subclade, topt_curve)) |>
+  ggplot(aes(profile, subclade, fill = heat_loss)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.2f", heat_loss)), size = 3) +
+  scale_fill_distiller(palette = "Reds", direction = 1, limits = c(0, NA),
+                       name = "Growth lost\nto heat") +
+  scale_x_discrete(labels = \(x) sub(" ", "\n", x)) +
+  labs(x = NULL, y = "Subclade (ordered by curve Topt)") +
+  te_theme
+
+hs_fig_tsm <- ggplot(hs_subclade, aes(tsm95, fct_reorder(subclade, topt_curve), colour = profile)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = hs_profile_colors, name = "Climate profile") +
+  labs(x = "Thermal safety margin (CTmax \u2212 95th pct warmest-month T, \u00b0C)", y = NULL) +
+  te_theme
+
+# Supplementary (all 14 subclades); the main figure is built in hs-top4
+hs_fig_all <- ggarrange(hs_fig_tpc,
+                        ggarrange(hs_fig_heat, hs_fig_tsm, nrow = 1, widths = c(1, 1.1),
+                                  labels = c("B", "C")),
+                        nrow = 2, heights = c(0.9, 1), labels = c("A", ""))
+hs_fig_all
+
+ggsave(file.path(te_out_plots, "fig_S_heat_stress_all_subclades.png"), hs_fig_all,
+       width = 300, height = 210, units = "mm", dpi = 300, bg = "white")
+```
+
+### Top-4 subclade TPCs over the climate profiles
+
+Average TPCs for IC, IIG, IIIA and IVB are built exactly as `preds_avg`
+in `01_temp_performance_curves.Rmd` (chunk `figs-in-pub-temp-curves`):
+the mean predicted growth rate of all retained curves (runs) per
+subclade × temperature, including the 2024-01-14 runs and using 01's
+subclade assignment, then smoothed with the same GAM as
+`geom_smooth(method = "gam")` (`y ~ s(x, bs = "cs")`, REML). Curves stay
+in absolute growth rate (h⁻¹) and are overlaid on each profile's
+warmest-month temperature distribution. Expected growth rate is ∫ r(T)
+f(T) dT, with r held at its 4 °C value below 4 °C and set to 0 above 46
+°C.
+
+This is the main heat-stress figure: (A) the top-4 curves over each
+profile's warmest-month distribution and (B) the share of each
+subclade's maximum warmest-month growth lost to supra-optimal
+temperatures. The 14-subclade version is kept as a supplementary figure.
+
+```{r hs-top4, fig.width=12, fig.height=8}
+hs_top4 <- c("IC", "IIG", "IIIA", "IVB")
+hs_top4_cols <- read.table(here::here("shared/data/clade_colors.txt"), header = TRUE, sep = "\t",
+                           comment.char = "") |>
+  dplyr::filter(variable %in% hs_top4) |>
+  (\(x) setNames(x$color, x$variable))()
+
+# preds_avg: mean over all curves per subclade x temp
+hs_top4_avg <- hs_tpc_export |>
+  dplyr::filter(subclade %in% hs_top4) |>
+  group_by(subclade, temp) |>
+  dplyr::summarise(avg_r = mean(best_fitted), n_curves = n(), .groups = "drop")
+# Averaging by exact temp assumes all curves share the 4-46 C grid
+hs_top4_avg |>
+  group_by(subclade) |>
+  dplyr::summarise(n_temps = n(), min_curves = min(n_curves), max_curves = max(n_curves),
+                   .groups = "drop")
+
+hs_top4_tpc <- hs_top4_avg |>
+  group_by(subclade) |>
+  group_modify(\(df, key) {
+    fit <- mgcv::gam(avg_r ~ s(temp, bs = "cs"), data = df, method = "REML")
+    tibble(temp = hs_tgrid,
+           r = pmax(as.numeric(predict(fit, newdata = data.frame(temp = hs_tgrid))), 0))
+  }) |>
+  ungroup()
+
+# Mean Topt per subclade from the Sharpe-Schoolfield parameter table (same
+# source as the curves; excludes 2024-01-14): runs averaged within strain,
+# then mean +/- SE across strains
+hs_top4_topt <- read.table(file.path(dirname(hs_tpc_file), "temp_curve_params_table.txt"),
+                           header = TRUE) |>
+  dplyr::mutate(date = as.character(date)) |>
+  inner_join(hs_tpc_export |>
+               dplyr::filter(subclade %in% hs_top4) |>
+               dplyr::distinct(strain, date, subclade),
+             by = c("strain", "date")) |>
+  group_by(subclade, strain) |>
+  dplyr::summarise(topt = mean(topt), n_runs = n(), .groups = "drop") |>
+  group_by(subclade) |>
+  dplyr::summarise(n_strains = n(), n_runs = sum(n_runs),
+                   topt_mean = mean(topt), topt_se = sd(topt) / sqrt(n()),
+                   .groups = "drop")
+stopifnot(setequal(hs_top4_topt$subclade, hs_top4))
+hs_top4_topt
+
+hs_top4_metrics <- hs_top4_tpc |>
+  group_by(subclade) |>
+  group_modify(\(df, key) {
+    tibble(temp = unique(hs_density$temp),
+           r = approx(df$temp, df$r, xout = unique(hs_density$temp), yleft = df$r[1], yright = 0)$y,
+           rmax = max(df$r), topt = df$temp[which.max(df$r)])
+  }) |>
+  ungroup() |>
+  inner_join(hs_density, by = "temp", relationship = "many-to-many") |>
+  group_by(profile, subclade, topt, rmax) |>
+  dplyr::summarise(exp_r        = sum(r * density) * hs_dx,
+                   exp_perf     = exp_r / rmax[1],
+                   heat_loss    = sum(((1 - r / rmax) * density)[temp > topt]) * hs_dx,
+                   p_above_topt = sum(density[temp > topt]) * hs_dx,
+                   .groups = "drop")
+
+hs_top4_metrics |>
+  dplyr::mutate(across(c(rmax, exp_r), \(x) round(x, 3)),
+                across(c(exp_perf, heat_loss, p_above_topt), \(x) round(x, 3))) |>
+  dplyr::arrange(subclade, profile) |>
+  kable(caption = "Top-4 subclades: warmest-month expected growth rate (h^-1) and heat stress by profile")
+write.csv(hs_top4_metrics, file.path(te_out_tables, "heat_stress_top4_by_profile.csv"), row.names = FALSE)
+
+# Density drawn on the growth-rate scale with a secondary axis
+hs_top4_rtop   <- max(hs_top4_tpc$r) * 1.05
+hs_top4_dscale <- hs_top4_rtop / max(hs_density$density)
+
+hs_fig_top4 <- ggplot() +
+  geom_area(data = hs_density, aes(temp, density * hs_top4_dscale),
+            fill = "grey85", colour = "grey60", linewidth = 0.3) +
+  geom_rect(data = hs_top4_topt,
+            aes(xmin = topt_mean - topt_se, xmax = topt_mean + topt_se,
+                ymin = -Inf, ymax = Inf, fill = subclade),
+            alpha = 0.2, show.legend = FALSE) +
+  geom_vline(data = hs_top4_topt, aes(xintercept = topt_mean, colour = subclade),
+             linetype = "dashed", linewidth = 0.6, show.legend = FALSE) +
+  geom_line(data = hs_top4_tpc, aes(temp, r, colour = subclade), linewidth = 1) +
+  facet_wrap(~profile, nrow = 1) +
+  scale_colour_manual(values = hs_top4_cols, name = "Subclade") +
+  scale_fill_manual(values = hs_top4_cols, guide = "none") +
+  scale_y_continuous(name = expression(paste("Growth rate (", h^{-1}, ")")),
+                     sec.axis = sec_axis(\(x) x / hs_top4_dscale,
+                                         name = expression(paste("Probability density (",
+                                                                 degree, C^{-1}, ")")))) +
+  coord_cartesian(xlim = c(0, 50)) +
+  labs(x = "Temperature (\u00b0C)",
+       caption = paste("Grey area: warmest-month hourly temperature distribution of each climate profile.",
+                       "Dashed lines: mean strain Topt per subclade; shading: \u00b1 1 SE across strains.")) +
+  te_theme +
+  theme(legend.position = "bottom")
+
+hs_fig_top4_loss <- ggplot(hs_top4_metrics, aes(profile, heat_loss, fill = subclade)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  scale_fill_manual(values = hs_top4_cols, name = "Subclade") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
+  labs(x = "Climate profile",
+       y = "Growth lost to heat\n(fraction of maximum)") +
+  te_theme +
+  theme(legend.position = "none")
+
+hs_fig <- ggarrange(hs_fig_top4, hs_fig_top4_loss,
+                    nrow = 2, heights = c(1, 0.85), labels = "AUTO",
+                    common.legend = TRUE, legend = "bottom")
+hs_fig
+
+ggsave(file.path(te_out_plots, "fig_heat_stress_profiles.png"), hs_fig,
+       width = 300, height = 210, units = "mm", dpi = 300, bg = "white")
+```
+
+### Top-4 subclade TPCs over the pooled temperature distribution
+
+Hourly temperature distributions pooled over all 47 plots (each plot
+weighted equally; written by `03_climate.Rmd`) for the whole year (MAT),
+the warmest quarter (BIO10) and the warmest month (BIO5), with the top-4
+subclade TPCs and mean strain Topt (± SE) from `hs-top4` overlaid.
+
+```{r hs-all-sites, fig.width=12, fig.height=5}
+hs_density_all <- readRDS(here::here("results/rds/climate_temp_density_all_sites.rds")) |>
+  group_by(period) |>
+  dplyr::mutate(density = density / (sum(density) * diff(temp[1:2]))) |>
+  ungroup()
+
+hs_all_dscale <- hs_top4_rtop / max(hs_density_all$density)
+
+hs_fig_all_sites <- ggplot() +
+  geom_area(data = hs_density_all, aes(temp, density * hs_all_dscale),
+            fill = "grey85", colour = "grey60", linewidth = 0.3) +
+  geom_rect(data = hs_top4_topt,
+            aes(xmin = topt_mean - topt_se, xmax = topt_mean + topt_se,
+                ymin = -Inf, ymax = Inf, fill = subclade),
+            alpha = 0.2, show.legend = FALSE) +
+  geom_vline(data = hs_top4_topt, aes(xintercept = topt_mean, colour = subclade),
+             linetype = "dashed", linewidth = 0.6, show.legend = FALSE) +
+  geom_line(data = hs_top4_tpc, aes(temp, r, colour = subclade), linewidth = 1) +
+  facet_wrap(~period, nrow = 1) +
+  scale_colour_manual(values = hs_top4_cols, name = "Subclade") +
+  scale_fill_manual(values = hs_top4_cols, guide = "none") +
+  scale_y_continuous(name = expression(paste("Growth rate (", h^{-1}, ")")),
+                     sec.axis = sec_axis(\(x) x / hs_all_dscale,
+                                         name = expression(paste("Probability density (",
+                                                                 degree, C^{-1}, ")")))) +
+  coord_cartesian(xlim = c(-10, 50)) +
+  labs(x = "Temperature (\u00b0C)",
+       caption = paste("Grey area: hourly temperature distribution pooled over all 47 plots.",
+                       "Dashed lines: mean strain Topt per subclade; shading: \u00b1 1 SE across strains.")) +
+  te_theme +
+  theme(legend.position = "bottom")
+hs_fig_all_sites
+
+ggsave(file.path(te_out_plots, "fig_temp_density_all_sites_top4.png"), hs_fig_all_sites,
+       width = 300, height = 120, units = "mm", dpi = 300, bg = "white")
+```
+
+### Top-4 subclade TPCs over the plot-level PRISM distribution
+
+Distribution across the 47 plots of the plot-level PRISM normals (MAT,
+BIO10, BIO5), one value per plot, with the top-4 subclade TPCs and mean
+strain Topt (± SE) from `hs-top4` overlaid.
+
+```{r hs-sites-prism, fig.width=12, fig.height=5}
+hs_sites_clim <- readRDS(here::here("results/rds/metadata_climate.rds")) |>
+  dplyr::distinct(reserve_litter, .keep_all = TRUE) |>
+  dplyr::select(reserve_litter, MAT, T_WarmQ, T_MaxWarmMo) |>
+  pivot_longer(-reserve_litter, names_to = "var", values_to = "temp") |>
+  dplyr::mutate(period = factor(var, levels = c("MAT", "T_WarmQ", "T_MaxWarmMo"),
+                                labels = c("Annual (MAT)", "Mean Temp. Warmest quarter (BIO10)",
+                                           "Max Temp. Warmest month (BIO5)")))
+
+hs_sites_dens <- hs_sites_clim |>
+  group_by(period) |>
+  group_modify(\(df, key) {
+    d <- density(df$temp, from = -10, to = 50, n = 512)
+    tibble(temp = d$x, density = d$y, n_plots = nrow(df))
+  }) |>
+  ungroup()
+
+hs_sites_dscale <- hs_top4_rtop / max(hs_sites_dens$density)
+
+hs_fig_sites_prism <- ggplot() +
+  geom_area(data = hs_sites_dens, aes(temp, density * hs_sites_dscale),
+            fill = "grey85", colour = "grey60", linewidth = 0.3) +
+  geom_rug(data = hs_sites_clim, aes(x = temp), colour = "grey40") +
+  geom_rect(data = hs_top4_topt,
+            aes(xmin = topt_mean - topt_se, xmax = topt_mean + topt_se,
+                ymin = -Inf, ymax = Inf, fill = subclade),
+            alpha = 0.2, show.legend = FALSE) +
+  geom_vline(data = hs_top4_topt, aes(xintercept = topt_mean, colour = subclade),
+             linetype = "dashed", linewidth = 0.6, show.legend = FALSE) +
+  geom_line(data = hs_top4_tpc, aes(temp, r, colour = subclade), linewidth = 1) +
+  facet_wrap(~period, nrow = 1) +
+  scale_colour_manual(values = hs_top4_cols, name = "Subclade") +
+  scale_fill_manual(values = hs_top4_cols, guide = "none") +
+  scale_y_continuous(name = expression(paste("Growth rate (", h^{-1}, ")")),
+                     sec.axis = sec_axis(\(x) x / hs_sites_dscale,
+                                         name = expression(paste("Density of plots (",
+                                                                 degree, C^{-1}, ")")))) +
+  coord_cartesian(xlim = c(-10, 50)) +
+  labs(x = "Temperature (\u00b0C)",
+       caption = "Grey area/rug: distribution of plot-level PRISM values across the 47 plots.") +
+  te_theme +
+  theme(legend.position = "bottom")
+hs_fig_sites_prism
+
+ggsave(file.path(te_out_plots, "fig_prism_sites_density_top4.png"), hs_fig_sites_prism,
+       width = 300, height = 120, units = "mm", dpi = 300, bg = "white")
+```
+
+### Top-4 subclade pH curves over the litter pH distribution
+
+Average pH–yield curves (K, OD600) for the top-4 subclades over the
+distribution of litter pH across the 80 samples, with mean strain pH opt
+(± SE) overlaid. Strain × pH means are exported by
+`01_ph_curves_analysis.Rmd`, with the same strain filter and high-pH
+zeroing as the published `pH_curve_avg_subclades_K`. They are averaged
+per subclade and pH, then smoothed with a GAM as for the TPCs.
+
+```{r hs-ph-litter, fig.width=6, fig.height=4.5}
+# Written by projects/curto_phys_assays/R/pH/01_ph_curves_analysis.Rmd
+hs_ph_file <- here::here("projects", "curto_phys_assays", "output", "pH", "pH_curve_strain_means.tsv")
+if (!file.exists(hs_ph_file)) {
+  stop("Missing ", hs_ph_file, ": re-run 01_ph_curves_analysis.Rmd in curto_phys_assays.")
+}
+hs_ph_strain <- read.table(hs_ph_file, header = TRUE, sep = "\t") |>
+  dplyr::filter(subclade %in% hs_top4)
+
+hs_ph_grid <- seq(3.2, 10.1, by = 0.05)
+hs_ph_curve <- hs_ph_strain |>
+  group_by(subclade, pH) |>
+  dplyr::summarise(avg_k = mean(k_mean), .groups = "drop") |>
+  group_by(subclade) |>
+  group_modify(\(df, key) {
+    fit <- mgcv::gam(avg_k ~ s(pH, bs = "cs"), data = df, method = "REML")
+    tibble(pH = hs_ph_grid,
+           k = pmax(as.numeric(predict(fit, newdata = data.frame(pH = hs_ph_grid))), 0))
+  }) |>
+  ungroup()
+
+hs_ph_opt <- pH_params |>
+  inner_join(master_md |> dplyr::distinct(Name, subclade), by = c("Strain" = "Name")) |>
+  dplyr::filter(subclade %in% hs_top4) |>
+  group_by(subclade) |>
+  dplyr::summarise(n_strains = sum(!is.na(opt_pH_k)),
+                   opt_mean = mean(opt_pH_k, na.rm = TRUE),
+                   opt_se = sd(opt_pH_k, na.rm = TRUE) / sqrt(n_strains), .groups = "drop")
+kable(hs_ph_opt, digits = 2, caption = "Top-4 subclades: mean strain pH opt (K) ± SE")
+
+hs_ph_litter <- tibble(pH = te_samples$pH)
+hs_ph_d <- density(hs_ph_litter$pH, from = 3.2, to = 10.1, n = 512)
+hs_ph_dens <- tibble(pH = hs_ph_d$x, density = hs_ph_d$y)
+hs_ph_dscale <- max(hs_ph_curve$k) * 1.05 / max(hs_ph_dens$density)
+
+hs_fig_ph_litter <- ggplot() +
+  geom_area(data = hs_ph_dens, aes(pH, density * hs_ph_dscale),
+            fill = "grey85", colour = "grey60", linewidth = 0.3) +
+  geom_rug(data = hs_ph_litter, aes(x = pH), colour = "grey40") +
+  geom_rect(data = hs_ph_opt,
+            aes(xmin = opt_mean - opt_se, xmax = opt_mean + opt_se,
+                ymin = -Inf, ymax = Inf, fill = subclade),
+            alpha = 0.2, show.legend = FALSE) +
+  geom_vline(data = hs_ph_opt, aes(xintercept = opt_mean, colour = subclade),
+             linetype = "dashed", linewidth = 0.6, show.legend = FALSE) +
+  geom_line(data = hs_ph_curve, aes(pH, k, colour = subclade), linewidth = 1) +
+  scale_colour_manual(values = hs_top4_cols, name = "Subclade") +
+  scale_fill_manual(values = hs_top4_cols, guide = "none") +
+  scale_y_continuous(name = expression("Yield (OD"[600]*")"),
+                     sec.axis = sec_axis(\(x) x / hs_ph_dscale,
+                                         name = "Density of samples (per pH unit)")) +
+  labs(x = "pH", caption = "Grey area/rug: litter pH across the 80 samples.") +
+  te_theme +
+  theme(legend.position = "bottom")
+hs_fig_ph_litter
+
+ggsave(file.path(te_out_plots, "fig_litter_pH_density_top4.png"), hs_fig_ph_litter,
+       width = 150, height = 110, units = "mm", dpi = 300, bg = "white")
+```
+
+### Top-4 subclade temperature and pH curves over the sampled environment
+
+```{r hs-temp-ph-combined, fig.width=13, fig.height=4.8}
+hs_fig_temp_ph <- (hs_fig_sites_prism + labs(caption = NULL)) +
+  (hs_fig_ph_litter +
+     # one-panel facet so the pH panel gets a strip matching the temperature panels
+     facet_wrap(vars("Litter pH")) +
+     labs(caption = NULL)) +
+  patchwork::plot_layout(widths = c(3.6, 1), guides = "collect") +
+  patchwork::plot_annotation(
+    tag_levels = "A",
+#    caption = paste(
+#      "Grey areas/rugs: (A) plot-level PRISM normals across the 47 plots; (B) litter pH across the 80 #samples.",
+#      "Dashed lines and shading: mean strain optimum (Topt or pH opt) ± 1 SE per subclade.",
+#      sep = "\n")
+  ) &
+  theme(legend.position = "bottom", plot.caption = element_text(hjust = 0, size = 7))
+hs_fig_temp_ph
+
+ggsave(file.path(te_out_plots, "fig_temp_pH_curves_environment_top4.png"), hs_fig_temp_ph,
+       width = 250, height = 80, units = "mm", dpi = 300, bg = "white")
 ```

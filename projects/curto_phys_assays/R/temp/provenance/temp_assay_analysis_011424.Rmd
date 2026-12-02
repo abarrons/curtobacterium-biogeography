@@ -424,7 +424,7 @@ growth.values <-do.call(rbind, all_plate_summaries_rev)
 growth.values$date<-rep(date, length(row.names(growth.values)))
 
 ## Let's get the metadata info for each strain. For that we need to read in the master metadata table.
-master_md <- read.table(here::here("data/shared/master_md_all_sequenced_Isolates_with_extendedMD.txt"), header = T, sep = "\t")
+master_md <- read.table(here::here("..", "..", "shared", "data", "master_md_all_sequenced_Isolates_with_extendedMD.txt"), header = T, sep = "\t")
 # selec only columns of interest
 master_md <- master_md %>% select(Name, clade, subclade)
 
@@ -432,7 +432,7 @@ master_md <- master_md %>% select(Name, clade, subclade)
 clade_info <- merge(growth.values, master_md, by.x = "StrainID", by.y = "Name", all.x = T) %>% select(StrainID, clade, subclade) %>% distinct()
 
 #now let's match the clade colors to the metadata
-clade_colors <- read.table(here::here("data/shared/clade_colors.txt"), header = T, sep = "\t", comment.char = "")
+clade_colors <- read.table(here::here("..", "..", "shared", "data", "clade_colors.txt"), header = T, sep = "\t", comment.char = "")
 clade_info$clade_color <- clade_colors$color[match(clade_info$clade, clade_colors$variable)]
 clade_info$subclade_color <- clade_colors$color[match(clade_info$subclade, clade_colors$variable)]
 

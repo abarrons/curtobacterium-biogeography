@@ -57,6 +57,16 @@ Supporting files (not numbered steps):
 - [`get_taxIDs.py`](process_executables/get_taxIDs.py): one-off NCBI Entrez query used to create `ncbi_taxids.txt`.
 - [`curto_core_genes_analysis.R`](curto_core_genes_analysis.R): reads step 4's `final_summary_table.txt`, selects genes passing a uniqueness threshold (`DBgenes.txt`), and plots prevalence/uniqueness.
 
+## Repository-level shared metadata
+
+The metagenomics repository keeps canonical copies of shared metadata under
+`../../shared/data/`. In particular, use
+`../../shared/data/masterMD4DB.txt` for the genome-to-database mapping and write
+the optional gene-length matrix to
+`../../shared/data/gene_lengths_by_genome.csv`. The database build scripts also
+contain cluster-specific paths; update those paths when deploying the
+consolidated repository to a different HPC layout.
+
 ## Legacy scripts
 
 [`process_executables/legacy/`](process_executables/legacy) holds scripts that are no longer part of the pipeline:
@@ -89,10 +99,12 @@ Supporting files (not numbered steps):
 .
 ├── process_executables/      # numbered pipeline scripts (+ legacy/)
 ├── curto_refdb_v1.tar.gz     # ready-to-use prebuilt database
-├── *MD*.txt / *.txt          # pipeline mapping and reference metadata
+├── *MD*.txt / *.txt          # project-specific mapping files
 └── curto_core_genes_analysis.R
 ```
 
+Shared metadata is maintained in the repository-level `../../shared/data/`
+directory rather than duplicated here.
 Generated figures, summary reports, raw reference genomes, compiled FASTA/BLAST
 inputs, intermediate pipeline directories, and SLURM logs are excluded via
 `.gitignore` because they are outputs rather than required pipeline inputs.

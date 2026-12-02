@@ -85,7 +85,7 @@ write.table(strain_table_summary, file = here("output/biofilm/biofilm_avg_data.t
 
 
 ## Let's get the metadata info for each strain. For that we need to read in the master metadata table.
-master_md <- read.table(here("data/shared/master_md_all_sequenced_Isolates_with_extendedMD.txt"), header = T, sep = "\t")
+master_md <- read.table(here("..", "..", "shared", "data", "master_md_all_sequenced_Isolates_with_extendedMD.txt"), header = T, sep = "\t")
 
 master_md <- master_md %>% select(Name, clade, subclade)
 
@@ -94,7 +94,7 @@ clade_info <- merge(strain_table_summary, master_md, by.x = "StrainID", by.y = "
 
 
 #now let's match the clade colors to the metadata
-clade_colors <- read.table(here("data/shared/clade_colors.txt"), header = T, sep = "\t", comment.char = "")
+clade_colors <- read.table(here("..", "..", "shared", "data", "clade_colors.txt"), header = T, sep = "\t", comment.char = "")
 
 clade_col <- clade_info |>
   select(clade) |>

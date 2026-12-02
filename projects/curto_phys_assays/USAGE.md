@@ -5,12 +5,12 @@ How to run the analysis scripts for the *Curtobacterium* physiological assays
 repository overview and data inventory, see [`README.md`](README.md).
 
 All paths are resolved with [`here`](https://here.r-lib.org) relative to the project
-root, so **open `curto_phys_assays.Rproj` first** and run everything from there — no
+root, so **open `projects/curto_phys_assays/curto_phys_assays.Rproj` first** and run everything from there — no
 `setwd()` or absolute paths needed.
 
 ## Before you start
 
-1. Open `curto_phys_assays.Rproj` in RStudio.
+1. Open `projects/curto_phys_assays/curto_phys_assays.Rproj` in RStudio.
 2. Install the packages listed under **Dependencies** in [`README.md`](README.md)
    (tidyverse, growthcurver, rTPC, nls.multstart, here, broom, rstatix, multcompView,
    readxl, rmarkdown, knitr, …). All are on CRAN.
@@ -37,8 +37,8 @@ flowchart LR
 ### 1. pH — `R/pH/01_ph_curves_analysis.Rmd`
 
 - **Reads:** `data/pH/GC_values_pHassay.*.txt` (all matched by pattern and stacked),
-  `data/shared/master_md_all_sequenced_Isolates_with_extendedMD.txt`,
-  `data/shared/clade_colors.txt`.
+  `../../shared/data/master_md_all_sequenced_Isolates_with_extendedMD.txt`,
+  `../../shared/data/clade_colors.txt`.
 - **Writes:** figures and tables to `output/pH/` (e.g. `curve_params.tsv`,
   `pH_strain_table.txt`), and two serialized plots to `output/rds/` that the
   temperature step reads back.
@@ -46,15 +46,15 @@ flowchart LR
 
 ### 2. Temperature — `R/temp/01_temp_performance_curves.Rmd`
 
-- **Reads:** `data/temp/GC_values_Temp_assay.*.txt`, the two `data/shared/` metadata
-  files, and the `.rds` plots from `output/rds/` produced by step 1.
+- **Reads:** `data/temp/GC_values_Temp_assay.*.txt`, the two `../../shared/data/`
+  metadata files, `data/shared/` fastANI inputs, and the `.rds` plots from `output/rds/`.
 - **Writes:** figures and tables to `output/temp/` (e.g. `temp_strain_table.txt`,
   `temp_curve_params_table.txt`).
 - **Requires step 1 to have run** (it reads `output/rds/`).
 
 ### 3. Biofilm — `R/biofilm/01_biofilm.Rmd`
 
-- **Reads:** `data/biofilm/biofilmassay.xlsx`, plus the two `data/shared/` metadata files.
+- **Reads:** `data/biofilm/biofilmassay.xlsx`, plus the two `../../shared/data/` metadata files.
 - **Writes:** figures and tables to `output/biofilm/` (`biofilm_strain_table.txt`,
   `biofilm_avg_data.txt`).
 - **Independent** of pH and temperature; can be run any time.

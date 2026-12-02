@@ -21,6 +21,23 @@ Scripts are numbered and intended to be run in order:
 
 Utility functions shared across scripts live in `R/`.
 
+## Consolidated repository layout
+
+The metagenomics analysis remains at the repository root. Related workflows live
+in separate project directories:
+
+| Directory | Project |
+|-----------|---------|
+| `projects/curto_phys_assays/` | pH, temperature, and biofilm assay analyses |
+| `projects/curto_core_genesDB/` | Core-gene database build and analysis |
+| `projects/isolate_processing/` | Isolate assembly and annotation scripts |
+| `shared/data/` | Canonical metadata shared across projects |
+
+The project directories retain their own internal structure. The root
+`process_executables/` is the metagenomics workflow; it is distinct from
+`projects/isolate_processing/`. The imported projects' Git histories are
+preserved in this repository.
+
 ## Upstream processing (`process_executables/`)
 
 SLURM scripts (UCI HPC3) that turn raw metagenomic reads into the R-pipeline inputs. Run in order with `sbatch`; set `--array` to the number of samples. Paths, account and e-mail are cluster-specific and must be edited before reuse.
@@ -50,15 +67,15 @@ paths need editing.
 | `PRISM_ppt_tmin_tmean_tmax_30yr_normal_800m_monthly_normals.csv` | `03` | 30-yr PRISM monthly climate normals (ppt, tmin, tmean, tmax) at 800 m |
 | `GTDB_genus_abundance_table.tsv` | `05` | GTDB genus-level abundance table for the whole prokaryotic community |
 
-### Metadata and mapping files (`data/`)
+### Metadata and mapping files (`data/` and `shared/data/`)
 
 | File | Used in | Description |
 |------|---------|-------------|
 | `data/reserve_sample_data.txt` | `01` | Sample/reserve metadata: reserve, GPS coordinates, litter type, pH |
-| `data/masterMD4DB.txt` | `01`, `04` | Genome database metadata (genome ID → name, genus) |
-| `data/master_md_all_sequenced_Isolates_with_extendedMD.txt` | `01` | Isolate master metadata; builds the genus → clade → subclade taxonomy |
-| `data/clade_colors.txt` | `01` | Clade/subclade colour mapping |
-| `data/gene_lengths_by_genome.csv` | `04` | Per-genome gene lengths for RPK normalisation |
+| `shared/data/masterMD4DB.txt` | `01`, `04` | Genome database metadata (genome ID → name, genus) |
+| `shared/data/master_md_all_sequenced_Isolates_with_extendedMD.txt` | `01` | Isolate master metadata; builds the genus → clade → subclade taxonomy |
+| `shared/data/clade_colors.txt` | `01` | Clade/subclade colour mapping |
+| `shared/data/gene_lengths_by_genome.csv` | `04` | Per-genome gene lengths for RPK normalisation |
 | `data/bioclim_names.txt` | `03` | Human-readable labels for the bioclimatic variables |
 
 ### Pre-computed PRIMER results
@@ -92,3 +109,5 @@ install.packages(c(
 
 Intermediate objects are passed between scripts via `.rds` files written to `results/rds/`
 (excluded from version control). Run scripts in order starting from `01_load_data.Rmd`.
+The physiology analyses are in `projects/curto_phys_assays/`; their generated
+tables used by `11_traits.Rmd` are read from that project's `output/` directory.

@@ -38,7 +38,7 @@ source(here::here("R/utils.R"))
 data <- read.table(here::here("count_table.txt"), header = TRUE, sep = '\t')
 
 # Read mapping colors file
-mapping_colors <- read.table(here::here("data/clade_colors.txt"), header = T, sep = "\t", comment.char = "")
+mapping_colors <- read.table(here::here("shared/data/clade_colors.txt"), header = T, sep = "\t", comment.char = "")
 mapping_colors <- mapping_colors[-c(1:7),]
 
 # Clade colors
@@ -65,7 +65,7 @@ data <- data |>
   bind_cols(data_reseq)
 
 # Read DB metadata and rename row IDs
-dbmd <- read.table(here::here("data/masterMD4DB.txt"))
+dbmd <- read.table(here::here("shared/data/masterMD4DB.txt"))
 rownames(data) <- dbmd$V4[match(rownames(data), dbmd$V5)]
 
 # Build taxonomy table: genus, clade, subclade
@@ -73,7 +73,7 @@ tax <- data.frame(rownames(data))
 colnames(tax)[1] <- "genomeID"
 tax$genus <- dbmd$V1[match(tax$genomeID, dbmd$V4)]
 
-master_md <- read.table(here::here("data/master_md_all_sequenced_Isolates_with_extendedMD.txt"),
+master_md <- read.table(here::here("shared/data/master_md_all_sequenced_Isolates_with_extendedMD.txt"),
                         header = T, sep = "\t")
 tax <- merge(tax, master_md[, c(2, 3, 9)], by.x = "genomeID", by.y = "Name", all.x = T)
 tax <- column_to_rownames(tax, "genomeID")
@@ -156,6 +156,7 @@ metadata_summary <- metadata |>
 ```{r save-rds, include=FALSE}
 saveRDS(data, here::here("results/rds/data_rpk.rds"))
 saveRDS(tax, here::here("results/rds/tax.rds"))
+saveRDS(master_md, here::here("results/rds/master_md.rds"))
 saveRDS(metadata, here::here("results/rds/metadata_raw.rds"))
 saveRDS(clade_colors, here::here("results/rds/clade_colors.rds"))
 saveRDS(subclade_colros, here::here("results/rds/subclade_colros.rds"))

@@ -83,7 +83,18 @@ if __name__ == "__main__":
     # Parse command-line arguments
     parser = argparse.ArgumentParser(description="Calculate gene lengths by genome from FASTA files.")
     parser.add_argument("--fasta_dir", required=True, help="Path to directory containing FASTA files.")
-    parser.add_argument("--output_file", default="gene_lengths_by_genome.csv", help="Output CSV file.")
+    default_output = os.path.abspath(
+        os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "..",
+            "..",
+            "shared",
+            "data",
+            "gene_lengths_by_genome.csv",
+        )
+    )
+    parser.add_argument("--output_file", default=default_output, help="Output CSV file.")
     parser.add_argument("--count_file", help="Path to count table CSV for debugging.")
     args = parser.parse_args()
 

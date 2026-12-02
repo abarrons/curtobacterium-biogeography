@@ -682,7 +682,7 @@ all.data <- file_list |>
 ```{r number of assays summary and ANOVAS, message=FALSE, warning=FALSE, echo=FALSE, fig.height=18, fig.width=12}
 
 ## Let's get the metadata info for each strain. For that we need to read in the master metadata table.
-master_md <- read.table(here("data/shared/master_md_all_sequenced_Isolates_with_extendedMD.txt"), header = T, sep = "\t")
+master_md <- read.table(here("..", "..", "shared", "data", "master_md_all_sequenced_Isolates_with_extendedMD.txt"), header = T, sep = "\t")
 
 
 clade_info <- merge(all.data, master_md, by.x = "StrainID", by.y = "Name", all.x = T) %>% select(StrainID, clade, subclade) %>% distinct()
@@ -694,7 +694,7 @@ all.data$strain.rep<-c(paste(all.data$StrainID, all.data$replicate, sep = "."))
 all.data$strain.date.rep<-c(paste(all.data$StrainID, all.data$date, all.data$replicate, sep = "."))
 
 #now let's match the clade colors to the metadata
-clade_colors <- read.table(here("data/shared/clade_colors.txt"), header = T, sep = "\t", comment.char = "")
+clade_colors <- read.table(here("..", "..", "shared", "data", "clade_colors.txt"), header = T, sep = "\t", comment.char = "")
 all.data$clade_color <- clade_colors$color[match(all.data$clade, clade_colors$variable)]
 all.data$subclade_color <- clade_colors$color[match(all.data$subclade, clade_colors$variable)]
 
@@ -3429,5 +3429,54 @@ write.table(d_params_ssfull_export,
 
 
 
+```
+
+######### Export fitted curves (Sharpe–Schoolfield full predictions)
+
+Per-curve predicted growth rate (`best_fitted`) on each curve's 50-point grid
+over the assayed range, after removing the same "noisy" runs as `preds_avg`.
+The 2024-01-14 runs are kept (as in `preds_avg`) but flagged:
+`in_params_table = FALSE` marks them, since `temp_curve_params_table.txt`
+excludes that date. Read by `mg/11_traits.Rmd` (heat stress by climate profile).
+
+```{r export fitted curves, echo=FALSE, warning=FALSE, message=FALSE}
+tpc_preds_export <- preds |>
+  dplyr::mutate(date = as.character(date), subclade = as.character(subclade),
+                in_params_table = date != "2024-01-14") |>
+  dplyr::filter(!(
+    (strain == "32G3B09" & date == "2024-03-14") |
+    (strain == "39G1A09" & date == "2024-03-14") |
+    (strain == "39G1A10" & date == "2024-03-14") |
+    (strain == "30G3A10" & date == "2024-04-15") |
+    (strain == "33G2A09" & date == "2024-04-15") |
+    (strain == "35G4A05" & date == "2024-04-15") |
+    (strain == "23G1B05" & date == "2024-03-14") |
+    (strain == "28G1A03" & date == "2024-03-14") |
+    (strain == "28G1B05" & date == "2024-03-14") |
+    (strain == "28G4A04" & date == "2024-03-14") |
+    (strain == "35G1A07" & date == "2024-03-14") |
+    (strain == "39G1A08" & date == "2024-03-14") |
+    (strain == "30D10" & date == "2024-03-14") |
+    (subclade == "IIIE" & date == "2024-04-15") |
+    (strain == "30G1B03" & date == "2024-03-14") |
+    (strain  %in%  c("26G3A01", "26G3A06") & date == "2024-04-15") |
+    (strain == "36G2A07" & date == "2024-03-14") |
+    (strain == "36G3B02" & date == "2024-03-14") |
+    (strain == "36G3B05" & date == "2024-03-14") |
+    (strain == "37G4A03" & date == "2024-03-14") |
+    (clade == "UND" & !is.na(clade)))) |>
+  dplyr::select(strain, date, strain.date, clade, subclade, in_params_table, temp, best_fitted) |>
+  dplyr::arrange(subclade, strain, date, temp)
+
+# Flagged curves must match the parameter table; list any parameter rows
+# without a curve (e.g. strains with no subclade, which `preds` drops)
+params_curves <- paste(d_params_ssfull_export$strain, d_params_ssfull_export$date, sep = ".")
+flagged <- unique(tpc_preds_export$strain.date[tpc_preds_export$in_params_table])
+stopifnot(all(flagged %in% params_curves))
+setdiff(params_curves, flagged)
+
+write.table(tpc_preds_export,
+            file = here("output/temp/temp_curve_predictions_ssfull.txt"),
+            row.names = F, col.names = T, quote = F, sep = "\t")
 ```
 

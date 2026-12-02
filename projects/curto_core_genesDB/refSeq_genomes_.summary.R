@@ -1,9 +1,9 @@
 ## pool together summary info for out group genomes downloded from NCBI ##
 library(readr)
 library(tidyverse)
-setwd("~/SyncFolder/CA_curto/curto_core_genesDB/")
+setwd(here::here("projects", "curto_core_genesDB"))
 
-root_folder <- "~/SyncFolder/CA_curto/curto_core_genesDB/og_refseq_genomes/"
+root_folder <- "og_refseq_genomes/"
 
 # Recursively search for files with .tsv extension in subfolders
 file_list <- list.files(path = root_folder, pattern = "\\.tsv$", 

@@ -49,10 +49,10 @@ metadata_rd <- metadata |>
 ##### Normalize count table by total gene lengths by genome
 
 ```{r count-table-normalization, message=FALSE, warning=FALSE, results='hold', echo=FALSE}
-dbmd <- read.table(here::here("data/masterMD4DB.txt"))
+dbmd <- read.table(here::here("shared/data/masterMD4DB.txt"))
 
 gene_lengts_by_genome <- read.table(
-  here::here("data/gene_lengths_by_genome.csv"),
+  here::here("shared/data/gene_lengths_by_genome.csv"),
   row.names = 1, header = T, sep = ",", check.names = F)
 
 only_curto_gl <- gene_lengts_by_genome |>
